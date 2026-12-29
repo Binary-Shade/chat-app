@@ -1,0 +1,171 @@
+// Home screen pieces: icons, stories, conversation rows, the floating bar and the New Chat menu.
+use Press, Icon from "./ui.contract"
+
+type Chat = {
+  id: string,
+  name: string,
+  short: string,
+  photo: string,
+  preview: string,
+  time: string,
+  unread: number,
+  online: bool,
+  typing: bool,
+  group: bool,
+  // The other person in a direct chat, and how many are in a community.
+  peer: string,
+  email: string,
+  members: number,
+  // The delivery state of the newest message, when it is one of yours.
+  status: string,
+}
+
+type Story = {
+  id: string,
+  name: string,
+  short: string,
+  photo: string,
+  text: string,
+  tone: number,
+  // The picture of a photo story; empty for a text story.
+  picture: string,
+}
+
+fn summary(c: Chat, state: string, stamp: string) -> string:
+  let last = c.typing ? "typing" : c.preview
+  let sent = state == "" ? "" : state == "failed" ? ", not sent" : `, ${state}`
+  let unread = c.unread > 0 ? `, ${c.unread} unread` : ""
+  `${c.name}${c.online ? ", online" : ""}. ${last}${sent}. ${stamp}${unread}`
+
+style Row:
+  :active:
+    background-color="home.pressed"
+
+style Backdrop:
+  ::backdrop:
+    background-color="light-dark(#0000001f, #00000080)"
+    backdrop-filter="blur(10px)"
+
+// A heavy blur, so only the held message and its reactions stand out.
+style Frost:
+  ::backdrop:
+    background-color="light-dark(#0000002e, #00000099)"
+    backdrop-filter="blur(20px)"
+
+// Black over the whole screen, status bar included, behind an open photo.
+style Lightbox:
+  ::backdrop:
+    background-color="#000000"
+
+// A lighter blur for a small dialog.
+style Soft:
+  ::backdrop:
+    background-color="light-dark(#0000001f, #00000080)"
+    backdrop-filter="blur(4px)"
+
+keyframes popIn:
+  from opacity=0 scale=0.92
+  to opacity=1 scale=1
+
+// A highlight that crosses the loading placeholders.
+keyframes sweep:
+  from translate="-160px 0px"
+  to translate="480px 0px"
+
+keyframes menuIn:
+  from opacity=0 translate="0px 16px" scale=0.97
+  to opacity=1 translate="0px 0px" scale=1
+
+component Stories(stories: Story[16], mine: string, addStory: action(), viewStory: action(), open: action(string)):
+  view:
+    scroll overflow-x="auto" overflow-y="hidden" scrollbar-width="none" width="100%" flex-shrink=0:
+      row min-width="max-content" align-items="flex-start" gap=13 padding="0 18px":
+        button class=Press press=addStory testId="add-story" aria-label="Add story" appearance="none" width=72 height=72 flex-shrink=0 padding=0 box-sizing="border-box" border-radius=36 border-width=1 border-style="dashed" border-color="home.dashed" background-color="home.page" display="flex" align-items="center" justify-content="center":
+          Icon(d="M12 5v14M5 12h14", size=28, line=1.1)
+        if mine != "":
+          button class=Press press=viewStory testId="my-story" aria-label="Your story" appearance="none" width=72 flex-shrink=0 padding=0 border="none" background-color="transparent" display="flex" flex-direction="column" align-items="center":
+            image mine alt="" width=72 height=72 border-radius=36 object-fit="cover"
+            text "Your story" margin-top=8 width=72 text-align="center" font-size=13 font-weight=500 line-height=1.3 color="home.story" white-space="nowrap" overflow="hidden" text-overflow="ellipsis"
+        for p in stories key=p.id:
+          button class=Press press=open(p.id) testId=`story-${p.id}` aria-label=`${p.name}'s story` appearance="none" width=72 flex-shrink=0 padding=0 border="none" background-color="transparent" display="flex" flex-direction="column" align-items="center":
+            image p.photo alt="" width=72 height=72 border-radius=36 object-fit="cover"
+            text p.short margin-top=8 width=72 text-align="center" font-size=13 font-weight=500 line-height=1.3 color="home.story" white-space="nowrap" overflow="hidden" text-overflow="ellipsis"
+
+// Stands in for the list while chats load.
+component Loading(rows: number[5]):
+  view:
+    column testId="loading" role="status" aria-label="Loading chats" position="relative" width="100%" overflow="hidden":
+      for n in rows key=n:
+        row width="100%" height=86 padding="0 18px" box-sizing="border-box" align-items="center" gap=12:
+          view width=48 height=48 border-radius=24 background-color="home.skeleton" flex-shrink=0
+          column flex=1 gap=10:
+            view width=140 height=12 border-radius=6 background-color="home.skeleton"
+            view width=220 height=10 border-radius=5 background-color="home.skeleton"
+      view aria-hidden="true" pointer-events="none" position="absolute" left=0 top=0 bottom=0 width=160 background-image="linear-gradient(90deg, light-dark(#ffffff00, #ffffff00) 0%, light-dark(#ffffffd9, #ffffff14) 50%, light-dark(#ffffff00, #ffffff00) 100%)" animation="sweep 1200ms linear infinite"
+
+// The whole screen, when chats cannot load and nothing is saved.
+component LoadError(again: action()):
+  view:
+    column testId="load-error" role="alert" width="100%" height="100%" box-sizing="border-box" align-items="center" justify-content="center" gap=10 padding="0 40px calc(72px + env(safe-area-inset-bottom)) 40px":
+      Icon(d="M2 2l20 20M5.78 5.78A7 7 0 0 0 9 19h8.5a4.5 4.5 0 0 0 1.3-.19M21.53 16.5A4.5 4.5 0 0 0 17.5 10h-1.79A7 7 0 0 0 10 5.07", ink="home.time", size=44, line=1.4)
+      text "Couldn't load your chats" margin-top=8 text-align="center" font-size=18 font-weight=600 color="home.ink"
+      text "Check your connection and try again." text-align="center" font-size=13 line-height=1.4 color="home.note"
+      button class=Press press=again testId="try-again" appearance="none" margin-top=12 min-width=160 height=44 padding="0 24px" border="none" border-radius=22 background-color="home.button" display="flex" align-items="center" justify-content="center":
+        text "Try again" font-size=15 font-weight=500 color="home.buttonInk"
+
+component ConversationRow(chat: Chat, delivery: string, stamp: string, prefix: string = "chat", tagged: bool = false):
+  view:
+    link href=path("chat", chat.id) class=Row
+      testId=`${prefix}-${chat.id}`
+      aria-label=summary(chat, delivery, stamp)
+      display="flex"
+      flex-direction="row"
+      align-items="center"
+      width="100%"
+      height=86
+      padding="0 18px"
+      box-sizing="border-box"
+      text-decoration="none"
+      view position="relative" width=48 height=48 flex-shrink=0:
+        image chat.photo alt="" width=48 height=48 border-radius=24 object-fit="cover"
+        if chat.online:
+          view testId=`online-${prefix}-${chat.id}` position="absolute" right=0 bottom=0 width=14 height=14 box-sizing="border-box" border-radius=7 border-width=2 border-style="solid" border-color="home.page" background-color="home.online"
+      column flex=1 min-width=0 margin-left=12 gap=5 align-items="stretch":
+        text chat.name font-size=15.5 font-weight=600 line-height=1.3 color="home.ink" white-space="nowrap" overflow="hidden" text-overflow="ellipsis"
+        row align-items="center" gap=4 min-width=0:
+          if delivery == "failed":
+            Icon(d="M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0M12 8v4M12 16h.01", ink="home.time", size=14, line=2)
+          elif delivery != "":
+            Icon(d="M18 6L7 17l-5-5M22 10l-7.5 7.5L13 16", ink=(delivery == "read" ? "receipt.read" : "receipt.sent"), size=15, line=2)
+          text (chat.typing ? "typing…" : chat.preview) testId=`${prefix == "chat" ? "preview" : "match"}-${chat.id}` flex=1 min-width=0 font-size=12 line-height=1.4 color="home.preview" white-space="nowrap" overflow="hidden" text-overflow="ellipsis"
+      column width=60 height=50 flex-shrink=0 margin-left=8 align-items="center" gap=6:
+        text stamp testId=`${prefix == "chat" ? "when" : "found-when"}-${chat.id}` font-size=11.5 line-height=1.6 color="home.time" white-space="nowrap"
+        if chat.unread > 0:
+          row align-items="center" gap=4:
+            if tagged:
+              row width=26 height=26 border-radius=13 box-sizing="border-box" border-width=2 border-style="solid" border-color="badge.fill" align-items="center" justify-content="center":
+                text "@" testId=`tagged-${chat.id}` font-size=13 font-weight=700 color="badge.fill"
+            row min-width=26 height=26 padding="0 7px" box-sizing="border-box" border-radius=13 align-items="center" justify-content="center" background-color="badge.fill":
+              text `${chat.unread}` testId=`badge-${chat.id}` font-size=13 font-weight=500 color="badge.ink"
+
+component BottomBar(current: string, menuOpen: bool, goHome: action(), goProfile: action(), openMenu: action()):
+  view:
+    column position="absolute" left=0 right=0 bottom=0:
+      // Conversations fade out under the bar.
+      view position="absolute" left=0 right=0 bottom=0 height="calc(104px + env(safe-area-inset-bottom))" pointer-events="none" background-image="linear-gradient(180deg, light-dark(#ffffff00, #12121200) 0%, light-dark(#fffffff2, #121212f2) 32%, light-dark(#ffffff, #121212) 100%)"
+      row role="tablist" testId="tabs" appearance="none" position="relative" align-items="center" justify-content="space-between" height=72 padding="0 32px" margin-bottom="env(safe-area-inset-bottom)":
+        button class=Press role="tab" aria-controls="panel-chats" aria-selected=(current == "chats") press=goHome testId="tab-chats" aria-label="Home" appearance="none" width=48 height=48 padding=0 border="none" background-color="transparent" display="flex" align-items="center" justify-content="center":
+          Icon(d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z", ink=(current == "chats" ? "home.icon" : "home.iconOff"), size=25, line=1.7)
+        button class=Press role="tab" aria-controls="panel-settings" aria-selected=(current == "settings") press=goProfile testId="tab-settings" aria-label="Profile" appearance="none" width=48 height=48 padding=0 border="none" background-color="transparent" display="flex" align-items="center" justify-content="center":
+          Icon(d="M7 8a5 5 0 1 0 10 0a5 5 0 1 0 -10 0M20 21a8 8 0 0 0-16 0", ink=(current == "settings" ? "home.icon" : "home.iconOff"), size=25, line=1.6)
+        button class=Press press=openMenu testId="new-chat" aria-label="New chat" appearance="none" position="absolute" left="calc(50% - 88px)" bottom="calc(14px + env(safe-area-inset-bottom))" width=176 height=44 padding=0 border="none" border-radius=22 background-color="home.button" display="flex" flex-direction="row" align-items="center" justify-content="center" gap=6 opacity=(menuOpen ? 0 : 1):
+          Icon(d="M12 5v14M5 12h14", ink="home.buttonInk", size=19, line=1.6)
+          text "New Chat" font-size=17 font-weight=500 color="home.buttonInk"
+
+component MenuItem(d: string, title: string, note: string, key: string, choose: action()):
+  view:
+    button class=Press press=choose testId=key appearance="none" width="100%" height=68 padding=0 border="none" background-color="transparent" display="flex" flex-direction="row" align-items="center" gap=12:
+      Icon(d=d, size=23)
+      column flex=1 min-width=0 gap=4 align-items="flex-start":
+        text title font-size=15.5 font-weight=600 line-height=1.3 color="home.icon"
+        text note font-size=11.5 line-height=1.3 color="home.note" text-align="left"

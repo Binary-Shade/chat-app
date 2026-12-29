@@ -1,0 +1,19 @@
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: chater
+      POSTGRES_USER: chater
+      POSTGRES_PASSWORD: chater-dev
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - chater-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U chater -d chater"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+
+volumes:
+  chater-postgres:

@@ -1,0 +1,9 @@
+.exact/
+target/
+*.log
+
+server/.env
+server/.pgdata/
+backups/
+__pycache__/
+.env

@@ -1,0 +1,31 @@
+answer fetch "http://192.168.1.2:8787/v1/auth/login" method POST with 200 {"token":"fixture","user":{"email":"alex@example.com","name":"Alex Morgan"}}
+
+// These need a real browser: run `exact test web web.test.contract`.
+test "reaching the top of a chat loads older messages":
+  size 390x640
+  clock settle
+  type "auth-email" "alex@example.com"
+  type "auth-password" "fixture-password"
+  tap "submit"
+  clock +700
+  clock settle
+  tap "chat-maya"
+  clock settle
+  tap "transcript" drag 0 600
+  clock +700
+  clock settle
+  expect tree has "body-old8"
+
+test "pull to refresh runs and finishes":
+  size 390x844
+  prefer pointer coarse
+  clock settle
+  type "auth-email" "alex@example.com"
+  type "auth-password" "fixture-password"
+  tap "submit"
+  clock +700
+  clock settle
+  tap "chats" drag 0 300
+  expect state refreshing == true
+  clock +1000
+  expect state refreshing == false

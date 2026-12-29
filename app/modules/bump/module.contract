@@ -1,0 +1,7 @@
+type Bump = {
+  count: number,
+  ready: bool,
+}
+
+module:
+  stream bumps: Bump latest-value

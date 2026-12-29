@@ -1,0 +1,15 @@
+[
+  { "emoji": "❤️", "file": "heart.png" },
+  { "emoji": "😂", "file": "joy.png" },
+  { "emoji": "🤣", "file": "rolling-laugh.png" },
+  { "emoji": "🔥", "file": "fire.png" },
+  { "emoji": "👀", "file": "eyes.png" },
+  { "emoji": "😱", "file": "shocked.png" },
+  { "emoji": "🤔", "file": "thinking.png" },
+  { "emoji": "🤦", "file": "facepalm.png" },
+  { "emoji": "👍", "file": "thumbs-up.png" },
+  { "emoji": "😭", "file": "crying.png", "offered": false },
+  { "emoji": "😮", "offered": false },
+  { "emoji": "😢", "offered": false },
+  { "emoji": "🙏", "offered": false }
+]

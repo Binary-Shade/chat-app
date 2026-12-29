@@ -1,0 +1,161 @@
+// Connect by tapping two phones together, or by picking someone nearby.
+// Views only: the app owns the state, and the sensor lives in modules/bump.
+use Press, Header, Pill, Icon, Problem from "./ui.contract"
+
+type Peer = {
+  id: string,
+  name: string,
+  email: string,
+  photo: string,
+  // Its place in the list, which staggers the slide in.
+  order: number,
+}
+
+keyframes ripple:
+  from opacity=0.5 scale=1
+  to opacity=0 scale=2.3
+
+keyframes breathe:
+  0%, 100% scale=1
+  50% scale=1.06
+
+keyframes knockLeft:
+  0%, 100% translate="-18px 0px" rotate="-18deg"
+  45% translate="0px 0px" rotate="-4deg"
+  55% translate="-7px 0px" rotate="-8deg"
+
+keyframes knockRight:
+  0%, 100% translate="18px 0px" rotate="18deg"
+  45% translate="0px 0px" rotate="4deg"
+  55% translate="7px 0px" rotate="8deg"
+
+keyframes spark:
+  0%, 40% opacity=0 scale=0.4
+  48% opacity=1 scale=1
+  70%, 100% opacity=0 scale=1.5
+
+keyframes fromLeft:
+  from opacity=0 translate="-140px 0px" rotate="-24deg"
+  to opacity=1 translate="0px 0px" rotate="0deg"
+
+keyframes fromRight:
+  from opacity=0 translate="140px 0px" rotate="24deg"
+  to opacity=1 translate="0px 0px" rotate="0deg"
+
+keyframes impact:
+  0% opacity=0 scale=0.4
+  10% opacity=0.6
+  100% opacity=0 scale=2.6
+
+keyframes fling:
+  0% opacity=0 translate="0px -20px" scale=1
+  15% opacity=1
+  100% opacity=0 translate="0px -130px" scale=0.3
+
+keyframes stamp:
+  0% scale=0
+  70% scale=1.25
+  100% scale=1
+
+keyframes lift:
+  from opacity=0 translate="0px 18px"
+  to opacity=1 translate="0px 0px"
+
+// Three rings start 800ms apart. Android takes whole literal animations only.
+component Ring(order: number):
+  view:
+    view position="absolute" left=90 top=50 width=120 height=120 box-sizing="border-box" border-radius=60 border-width=2 border-style="solid" border-color="home.icon" opacity=0 animation=(order == 0 ? "ripple 2400ms ease-out infinite" : order == 1 ? "ripple 2400ms ease-out 800ms infinite" : "ripple 2400ms ease-out 1600ms infinite") pointer-events="none"
+
+// My picture sending out rings while the app listens for a tap.
+component Radar(photo: string):
+  view:
+    view position="relative" width=300 height=220 flex-shrink=0:
+      Ring(order=0)
+      Ring(order=1)
+      Ring(order=2)
+      column position="absolute" left=102 top=62 width=96 height=96 animation="breathe 2400ms ease-in-out infinite":
+        image photo alt="" width=96 height=96 border-radius=48 object-fit="cover"
+
+component PhonesKnocking():
+  view:
+    row aria-hidden="true" position="relative" width=120 height=64 align-items="center" justify-content="center" gap=4 flex-shrink=0:
+      view width=30 height=52 box-sizing="border-box" border-radius=8 border-width=2 border-style="solid" border-color="home.icon" animation="knockLeft 1600ms ease-in-out infinite"
+      view width=30 height=52 box-sizing="border-box" border-radius=8 border-width=2 border-style="solid" border-color="home.icon" animation="knockRight 1600ms ease-in-out infinite"
+      view position="absolute" left=54 top=0 width=12 height=12 border-radius=6 background-color="badge.fill" opacity=0 animation="spark 1600ms ease-out infinite"
+
+component NearbyRow(peer: Peer, pick: action(string)):
+  view:
+    button class=Press press=pick(peer.id) testId=peer.id aria-label=`Connect with ${peer.name}` appearance="none" width="100%" box-sizing="border-box" height=64 padding="0 18px" border="none" background-color="transparent" display="flex" flex-direction="row" align-items="center" gap=12 animation=(peer.order == 0 ? "lift 320ms ease-out 80ms both" : peer.order == 1 ? "lift 320ms ease-out 160ms both" : "lift 320ms ease-out 240ms both"):
+      image peer.photo alt="" width=44 height=44 border-radius=22 object-fit="cover" flex-shrink=0
+      text peer.name flex=1 min-width=0 text-align="left" font-size=15.5 font-weight=600 color="home.ink"
+      text "Connect" font-size=13 font-weight=700 color="home.ink"
+
+component Confetti():
+  state angles: number[12] = [0, 30, 60, 90, 120, 150, 180, 210, 240, 270, 300, 330]
+  view:
+    view aria-hidden="true" position="absolute" left=145 top=105 width=10 height=10 pointer-events="none":
+      for a in angles key=a:
+        view position="absolute" left=0 top=0 width=10 height=10 rotate=a:
+          view width=10 height=10 border-radius=5 background-color=(a % 90 == 0 ? "home.icon" : "badge.fill") opacity=0 animation="fling 900ms ease-out 200ms both"
+
+// The two pictures slam together once, when someone is found.
+component Meeting(mine: string, theirs: string, waiting: bool, linked: bool):
+  view:
+    view position="relative" width=300 height=220 flex-shrink=0:
+      view position="absolute" left=90 top=50 width=120 height=120 box-sizing="border-box" border-radius=60 border-width=3 border-style="solid" border-color="badge.fill" opacity=0 animation="impact 800ms ease-out 360ms both"
+      if waiting:
+        Ring(order=0)
+        Ring(order=2)
+      view position="absolute" left=52 top=56 width=108 height=108 animation="fromLeft 640ms cubic-bezier(0.2, 1.35, 0.35, 1) both":
+        image mine alt="" width=108 height=108 box-sizing="border-box" border-radius=54 border-width=4 border-style="solid" border-color="home.page" object-fit="cover"
+      view position="absolute" left=140 top=56 width=108 height=108 animation="fromRight 640ms cubic-bezier(0.2, 1.35, 0.35, 1) both":
+        image theirs alt="" width=108 height=108 box-sizing="border-box" border-radius=54 border-width=4 border-style="solid" border-color="home.page" object-fit="cover"
+      if linked:
+        Confetti()
+        view position="absolute" left=130 top=140 width=40 height=40 box-sizing="border-box" border-radius=20 border-width=3 border-style="solid" border-color="home.page" background-color="badge.fill" display="flex" align-items="center" justify-content="center" animation="stamp 420ms ease-out 250ms both":
+          Icon(d="M5 12.5l4.5 4.5L19 7.5", ink="badge.ink", size=20, line=2.6)
+
+component Quiet(label: string, key: string, choose: action()):
+  view:
+    button class=Press press=choose testId=key appearance="none" width="100%" height=48 padding=0 border="none" background-color="transparent" display="flex" align-items="center" justify-content="center":
+      text label font-size=15 font-weight=600 color="home.ink"
+
+// `phase` is "looking", "found", "asked" (they want to connect), "waiting" or "connected".
+component ConnectScreen(phase: string, myPhoto: string, found: Peer[1], nearby: Peer[8], sensor: bool, felt: bool, problem: string, pick: action(string), offer: action(), accept: action(), reject: action(), hello: action(), leave: action()):
+  view:
+    column width="100%" height="100%" box-sizing="border-box":
+      Header(title="Connect", leave=leave)
+      scroll flex=1 min-height=0 width="100%":
+        column width="100%" align-items="center" padding-bottom="calc(20px + env(safe-area-inset-bottom))":
+          if phase == "looking":
+            Radar(photo=myPhoto)
+            PhonesKnocking()
+            text (felt ? "Looking for their tap…" : sensor ? "Tap your phones together" : "Choose someone nearby") testId="connect-status" role="status" margin-top=12 text-align="center" font-size=21 font-weight=600 color="home.ink"
+            text "Both of you open this screen." margin-top=4 text-align="center" font-size=13 color="home.note"
+            column width="100%" margin-top=20:
+              if nearby.length == 0:
+                text "No one else is nearby." padding="0 18px" text-align="center" font-size=13 color="home.note"
+              else:
+                text "Nearby" role="heading" aria-level=2 padding="4px 18px" font-size=15.5 font-weight=600 color="home.ink"
+                for p in nearby key=p.id:
+                  NearbyRow(peer=p, pick=pick)
+          else:
+            for p in found key=p.id:
+              column width="100%" align-items="center":
+                Meeting(mine=myPhoto, theirs=p.photo, waiting=(phase == "waiting"), linked=(phase == "connected"))
+                column width="100%" box-sizing="border-box" align-items="center" gap=6 padding="8px 28px 0 28px" animation="lift 360ms ease-out 420ms both":
+                  text (phase == "connected" ? "You're connected" : p.name) testId="peer-name" role="status" text-align="center" font-size=24 font-weight=700 color="home.ink"
+                  text (phase == "connected" ? `${p.name} is now in your contacts.` : phase == "waiting" ? "Waiting for them to accept…" : phase == "asked" ? "Wants to connect with you." : "Is this who you tapped?") testId="connect-note" text-align="center" font-size=14 color="home.note"
+                  column width="100%" align-items="stretch" gap=6 margin-top=22:
+                    if problem != "":
+                      Problem(message=problem)
+                    if phase == "found":
+                      Pill(label="Connect", key="connect-offer", choose=offer)
+                    if phase == "asked":
+                      Pill(label="Accept", key="connect-accept", choose=accept)
+                    if phase == "connected":
+                      Pill(label="Say hello", key="connect-hello", choose=hello)
+                    if phase == "connected":
+                      Quiet(label="Done", key="connect-done", choose=leave)
+                    else:
+                      Quiet(label=(phase == "waiting" ? "Cancel" : phase == "asked" ? "Decline" : "Not them"), key="connect-reject", choose=reject)

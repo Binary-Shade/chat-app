@@ -1,0 +1,84 @@
+answer fetch "http://192.168.1.2:8787/v1/auth/login" method POST with 200 {"token":"fixture","user":{"id":"me","email":"alex@example.com","name":"Alex Morgan"}}
+answer fetch "http://192.168.1.2:8787/v1/conversations" method GET with 200 {"conversations":[]}
+answer fetch "http://192.168.1.2:8787/v1/contacts" method GET with 200 {"contacts":[]}
+answer fetch "http://192.168.1.2:8787/v1/stories" method GET with 200 {"stories":[]}
+answer fetch "http://192.168.1.2:8787/v1/me/story" method GET with 404 {"error":"not_found"}
+answer fetch "http://192.168.1.2:8787/v1/reactions" method GET with 200 {"reactions":[]}
+answer fetch "http://192.168.1.2:8787/v1/ws-ticket" method POST with 200 {"ticket":"fixture"}
+answer fetch "events" with 200 true
+answer fetch "http://192.168.1.2:8787/v1/connect/open" method POST with 200 {"nearby":[{"id":"p-asha","name":"Asha Rao","avatar_key":"baiju"}],"requests":[],"lease_seconds":30}
+answer fetch "http://192.168.1.2:8787/v1/connect/open" method DELETE with 204
+answer fetch "http://192.168.1.2:8787/v1/connect/bump" method POST with 202 {}
+answer fetch "http://192.168.1.2:8787/v1/connect/requests" method POST with 200 {"request_id":"r1","expires_at":1798515918274}
+
+test "a tap is sent, the match offers to connect, and accepting opens the chat":
+  answer events "live" with [at 0 {"kind":"presence","conversation_id":"","user_id":"me","online":true}, at 3000 {"kind":"connect.matched","conversation_id":"","user_id":"p-asha","online":true,"name":"Asha Rao","avatar_key":"baiju","request_id":null}, at 6000 {"kind":"connect.accepted","conversation_id":"c9","user_id":"p-asha","online":true,"name":"Asha Rao","avatar_key":"baiju","request_id":"r1"}]
+  answer events "motion" with [at 0 {"count":0,"ready":true}, at 500 {"count":1,"ready":true}]
+  clock settle
+  type "auth-email" "alex@example.com"
+  type "auth-password" "fixture-password"
+  tap "submit"
+  clock +700
+  tap "new-chat"
+  clock settle
+  tap "menu-connect"
+  clock +100
+  clock +600
+  expect fetch "http://192.168.1.2:8787/v1/connect/bump" method POST times == 1
+  clock +2000
+  expect text "peer-name" == "Asha Rao"
+  tap "connect-offer"
+  clock +100
+  expect request POST "http://192.168.1.2:8787/v1/connect/requests" {"user_id":"p-asha"}
+  expect text "connect-note" == "Waiting for them to accept…"
+  answer fetch "http://192.168.1.2:8787/v1/conversations" method GET with 200 {"conversations":[{"id":"c9","kind":"direct","title":"Asha Rao","avatar_key":"baiju","peer_id":"p-asha","peer_email":"asha@example.com","last_sequence":0,"last_message":null,"delivered":0,"last_read":0,"member_count":2,"unread_count":0,"online":true}]}
+  clock +3000
+  expect text "peer-name" == "You're connected"
+  tap "connect-hello"
+  clock +500
+  expect text "title" == "Asha Rao"
+  expect fetch "http://192.168.1.2:8787/v1/connect/open" method DELETE times == 1
+
+test "their request can be accepted":
+  answer events "live" with [at 0 {"kind":"presence","conversation_id":"","user_id":"me","online":true}, at 2000 {"kind":"connect.requested","conversation_id":"","user_id":"p-asha","online":true,"name":"Asha Rao","avatar_key":"baiju","request_id":"r2"}]
+  answer events "motion" with [at 0 {"count":0,"ready":true}]
+  clock settle
+  type "auth-email" "alex@example.com"
+  type "auth-password" "fixture-password"
+  tap "submit"
+  clock +700
+  tap "new-chat"
+  clock settle
+  tap "menu-connect"
+  clock +100
+  answer fetch "http://192.168.1.2:8787/v1/connect/requests/r2/accept" method POST with 200 {"conversation_id":"c9","request_id":"r2"}
+  clock +2500
+  expect text "connect-note" == "Wants to connect with you."
+  tap "connect-accept"
+  clock +200
+  expect text "peer-name" == "You're connected"
+
+test "someone nearby can be picked, then cancelled":
+  answer events "live" with [at 0 {"kind":"presence","conversation_id":"","user_id":"me","online":true}]
+  answer events "motion" with [at 0 {"count":0,"ready":true}]
+  clock settle
+  type "auth-email" "alex@example.com"
+  type "auth-password" "fixture-password"
+  tap "submit"
+  clock +700
+  tap "new-chat"
+  clock settle
+  tap "menu-connect"
+  clock +100
+  answer fetch "http://192.168.1.2:8787/v1/connect/requests/r1" method DELETE with 204
+  tap "p-asha"
+  clock +100
+  tap "connect-offer"
+  clock +100
+  tap "connect-reject"
+  clock +100
+  expect fetch "http://192.168.1.2:8787/v1/connect/requests/r1" method DELETE times == 1
+  expect tree has "p-asha"
+  tap "back"
+  clock +200
+  expect fetch "http://192.168.1.2:8787/v1/connect/open" method DELETE times == 1

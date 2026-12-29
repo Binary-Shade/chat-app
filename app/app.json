@@ -1,0 +1,32 @@
+{
+  "name": "Chater",
+  "short_name": "Chater",
+  "id": "com.binaryshade.chater",
+  "app": {
+    "id": "com.binaryshade.chater",
+    "name": "Chater"
+  },
+  "host": {
+    "android": {
+      "applicationId": "com.binaryshade.chater",
+      "minSdkVersion": 29
+    }
+  },
+  "web_mounted_references": true,
+  "packages": ["local/bump"],
+  "icons": [{ "src": "assets/icon-1024.png", "sizes": "1024x1024", "type": "image/png", "purpose": "any maskable" }],
+  "grants": [
+    "net.fetch http://192.168.1.2:8787",
+    "net.websocket wss://192.168.1.2:8787",
+    "secret.keep auth.token",
+    "fs.read app:/tmp/picked"
+  ],
+  "event_streams": {
+    "live": {
+      "on_open": "socketOpened",
+      "on_event": "received",
+      "reconnect": true,
+      "idle_ms": 60000
+    }
+  }
+}

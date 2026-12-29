@@ -1,0 +1,38 @@
+forma chater
+
+theme
+  AccentColor = light-dark(#1c1c1c, #ededed)
+
+  family.ui = "Plus Jakarta Sans", system-ui
+
+  text.danger = light-dark(#b91c1c, #fca5a5)  pair=home.page
+  chat.mineNote = light-dark(#cfcfcf, #4a4a4a)
+
+  home.page = light-dark(#ffffff, #121212)
+  home.raised = light-dark(#ffffff, #1f1f1f)
+  home.pressed = light-dark(#f7f7f7, #1c1c1c)
+  home.picked = light-dark(#e6e6e6, #3a3a3a)
+  home.online = light-dark(#22c55e, #22c55e)
+  home.ink = light-dark(#121212, #f2f2f2)
+  home.preview = light-dark(#404040, #c4c4c4)
+  home.time = light-dark(#6e6e6e, #8f8f8f)
+  home.story = light-dark(#161616, #ededed)
+  home.note = light-dark(#656565, #a8a8a8)
+  home.icon = light-dark(#111111, #f2f2f2)
+  home.iconOff = light-dark(#686868, #8f8f8f)
+  home.button = light-dark(#1c1c1c, #ededed)
+  home.buttonInk = light-dark(#ffffff, #121212)
+  home.switch = light-dark(#1c1c1c, #3498f5)
+  home.dashed = light-dark(#b8b8b8, #5a5a5a)
+  home.skeleton = light-dark(#ececec, #262626)
+  home.field = light-dark(#f5f5f5, #232323)
+  home.veil = light-dark(#ffffff01, #00000001)
+  badge.fill = #1a73d1  scheme=fixed
+  badge.ink = #ffffff  scheme=fixed
+  story.blue = #1f3a5f  scheme=fixed
+  story.plum = #43305f  scheme=fixed
+  story.green = #1f4a3a  scheme=fixed
+  story.ink = #ffffff  scheme=fixed
+  story.track = #ffffff55  scheme=fixed
+  receipt.read = light-dark(#438db5, #5aa9d1)
+  receipt.sent = light-dark(#8c8c8c, #7a7a7a)

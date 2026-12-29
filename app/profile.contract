@@ -1,0 +1,97 @@
+// The profile tab and the screen that changes the display name.
+use Row from "./home.contract"
+use Icon, Press, Problem from "./ui.contract"
+
+component SettingRow(d: string, title: string, key: string, choose: action(), note: string = "", ink: string = "home.icon"):
+  view:
+    button class=Row press=choose testId=key appearance="none" width="100%" height=60 padding="0 18px" box-sizing="border-box" border="none" background-color="transparent" display="flex" flex-direction="row" align-items="center" gap=14:
+      Icon(d=d, ink=ink, size=22)
+      text title flex=1 min-width=0 text-align="left" font-size=15.5 font-weight=500 color=ink
+      if note != "":
+        text note testId=`${key}-value` font-size=13 color="home.time" white-space="nowrap" overflow="hidden" text-overflow="ellipsis"
+      Icon(d="M9 18l6-6-6-6", ink="home.dashed", size=18)
+
+component ProfileScreen(
+  name: string,
+  email: string,
+  photo: string,
+  pictures: string[5],
+  picking: bool,
+  notify: bool,
+  // Why the last change was not saved.
+  problem: string,
+  togglePicking: action(),
+  choosePhoto: action(string),
+  // Uploads a picture from the phone, given its file and MIME type.
+  choosePicture: action(string, string),
+  uploading: bool,
+  rename: action(),
+  setNotify: action(bool),
+  clearCache: action(),
+  logOut: action()
+):
+  state tooBig = false
+  action picked(files: Picked[]):
+    tooBig = false
+    match files.at(0):
+      case some(f):
+        if f.size > 15000000:
+          tooBig = true
+        else:
+          choosePicture(f.path, f.type)
+      case none:
+        tooBig = false
+  view:
+    column width="100%" height="100%" box-sizing="border-box":
+      header display="flex" align-items="center" padding="14px 18px 16px 18px" flex-shrink=0:
+        text "Profile" role="heading" aria-level=1 flex=1 font-size=21 font-weight=600 color="home.ink"
+      scroll flex=1 min-height=0 width="100%":
+        column width="100%" box-sizing="border-box" padding-bottom="calc(96px + env(safe-area-inset-bottom))":
+          column align-items="center" padding="4px 18px 20px 18px":
+            button class=Press press=togglePicking testId="change-photo" aria-label="Change profile picture" aria-expanded=picking appearance="none" position="relative" width=104 height=104 padding=4 border="none" background-color="transparent":
+              image photo alt="" testId="my-photo" width=96 height=96 border-radius=48 object-fit="cover"
+              row position="absolute" right=2 bottom=2 width=32 height=32 border-radius=16 border-width=2 border-style="solid" border-color="home.page" box-sizing="border-box" background-color="home.button" align-items="center" justify-content="center":
+                Icon(d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3zM9 13a3 3 0 1 0 6 0a3 3 0 1 0 -6 0", ink="home.buttonInk", size=15, line=1.8)
+            text name testId="my-name" margin-top=12 font-size=20 font-weight=600 line-height=1.3 color="home.ink" text-align="center"
+            text email margin-top=4 font-size=13 color="home.time" text-align="center"
+            if uploading:
+              text "Uploading your photo…" testId="uploading" role="status" margin-top=8 font-size=13 color="home.note"
+            if tooBig:
+              Problem(message="Choose a photo under 15 MB.")
+            if problem != "":
+              Problem(message=problem)
+          if picking:
+            row justify-content="center" padding="0 18px 16px 18px":
+              view testId="from-gallery" position="relative" height=44 padding="0 22px" border-radius=22 overflow="hidden" background-color="home.button" display="flex" align-items="center" justify-content="center":
+                text "Choose from gallery" font-size=15 font-weight=600 color="home.buttonInk"
+                // Unseen, over the label, so the tap opens the phone's photo picker.
+                // Not quite 0: Android gives no taps to a fully transparent element.
+                input id="avatar-file" testId="avatar-file" type="file" accept="image/*" change=picked aria-label="Choose from gallery" position="absolute" left=0 top=0 width="100%" height=44 opacity=0.01
+            row testId="pictures" justify-content="center" gap=12 padding="0 18px 20px 18px":
+              for p in pictures key=p:
+                button class=Press press=choosePhoto(p) testId=`photo-${p}` aria-label="Use this picture" aria-pressed=(p == photo) appearance="none" width=52 height=52 padding=2 box-sizing="border-box" border-radius=26 border-width=2 border-style="solid" border-color=(p == photo ? "home.icon" : "home.page") background-color="transparent":
+                  image p alt="" width=44 height=44 border-radius=22 object-fit="cover"
+          SettingRow(d="M7 8a5 5 0 1 0 10 0a5 5 0 1 0 -10 0M20 21a8 8 0 0 0-16 0", title="Display name", note=name, key="edit-name", choose=rename)
+          row width="100%" height=60 padding="0 18px" box-sizing="border-box" align-items="center" gap=14:
+            Icon(d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.94 1.94 0 0 0 3.4 0", size=22)
+            text "Notifications" flex=1 min-width=0 font-size=15.5 font-weight=500 color="home.icon"
+            input type="checkbox" switch checked=notify change=setNotify testId="notify" aria-label="Notifications" accent-color="home.switch"
+          SettingRow(d="M3 6h18M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2", title="Clear saved chats", key="clear-cache", choose=clearCache)
+          row width="100%" height=60 padding="0 18px" box-sizing="border-box" align-items="center" gap=14:
+            Icon(d="M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0M12 16v-4M12 8h.01", size=22)
+            text "Version" flex=1 min-width=0 font-size=15.5 font-weight=500 color="home.icon"
+            text "Development build" font-size=13 color="home.time"
+          SettingRow(d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9", title="Log out", key="log-out", choose=logOut, ink="text.danger")
+
+component NameScreen(draft: string, edit: action(string), save: action(), leave: action()):
+  derive blank = draft.trim() == ""
+  view:
+    column width="100%" height="100%" box-sizing="border-box":
+      header display="flex" align-items="center" gap=4 padding="8px 18px 8px 6px" flex-shrink=0:
+        button id="back" class=Press press=leave testId="back" aria-label="Back" appearance="none" width=48 height=48 padding=0 border="none" background-color="transparent" display="flex" align-items="center" justify-content="center":
+          image "symbol:back" aria-hidden="true" font-size=24 color="home.icon"
+        text "Display name" testId="title" role="heading" aria-level=2 flex=1 min-width=0 font-size=21 font-weight=600 color="home.ink"
+      column gap=16 padding="12px 18px":
+        input value=draft input=edit autofocus=true maxlength=40 placeholder="Your name" aria-label="Display name" testId="name-field" height=52 box-sizing="border-box" padding="0 18px" border="none" border-radius=26 background-color="home.field" font-family="family.ui" font-size=16 color="home.ink"
+        button class=Press press=save disabled=blank testId="save-name" appearance="none" height=44 padding=0 border="none" border-radius=22 background-color="home.button" display="flex" align-items="center" justify-content="center" opacity=(blank ? 0.4 : 1):
+          text "Save" font-size=17 font-weight=500 color="home.buttonInk"

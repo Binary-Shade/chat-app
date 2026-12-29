@@ -1,0 +1,46 @@
+// Pieces shared by the form screens: header, fields, the black pill button and email checking.
+
+fn validEmail(v: string) -> bool:
+  let s = v.trim()
+  let at = s.indexOf("@")
+  let domain = s.slice(at + 1, s.length)
+  at > 0 && !s.includes(" ") && !domain.includes("@") && domain.indexOf(".") > 0 && domain.slice(domain.length - 1, domain.length) != "."
+
+style Press:
+  transition="scale 120ms ease-out, opacity 120ms ease-out"
+  :active:
+    scale=0.97
+    opacity=0.8
+
+// Outline icons on a 24 grid. The paths are from Lucide (ISC licence).
+component Icon(d: string, ink: string = "home.icon", size: number = 24, line: number = 1.6):
+  view:
+    svg width=size height=size viewBox="0 0 24 24" color=ink aria-hidden="true" flex-shrink=0:
+      path d=d stroke="currentColor" stroke-width=line stroke-linecap="round" stroke-linejoin="round" fill="none"
+
+style Field:
+  height=52
+  box-sizing="border-box"
+  padding="0 20px"
+  border="none"
+  border-radius=26
+  background-color="home.field"
+  font-family="family.ui"
+  font-size=16
+  color="home.ink"
+
+component Header(title: string, leave: action()):
+  view:
+    header display="flex" align-items="center" gap=4 padding="8px 18px 8px 6px" flex-shrink=0:
+      button id="back" class=Press press=leave testId="back" aria-label="Back" appearance="none" width=48 height=48 padding=0 border="none" background-color="transparent" display="flex" align-items="center" justify-content="center":
+        image "symbol:back" aria-hidden="true" font-size=24 color="home.icon"
+      text title testId="title" role="heading" aria-level=2 flex=1 min-width=0 font-size=21 font-weight=600 color="home.ink" white-space="nowrap" overflow="hidden" text-overflow="ellipsis"
+
+component Pill(label: string, key: string, choose: action(), off: bool = false):
+  view:
+    button class=Press press=choose disabled=off testId=key appearance="none" width="100%" height=48 flex-shrink=0 padding=0 border="none" border-radius=24 background-color="home.button" display="flex" align-items="center" justify-content="center" opacity=(off ? 0.4 : 1):
+      text label font-size=17 font-weight=500 color="home.buttonInk"
+
+component Problem(message: string):
+  view:
+    text message testId="error" role="alert" padding="0 6px" font-size=13 line-height=1.4 color="text.danger"

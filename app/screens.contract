@@ -1,0 +1,191 @@
+// New chat, new contact, new community, stories and details.
+use Row, Story from "./home.contract"
+use Press, Icon, Header, Pill, Problem, Field, validEmail from "./ui.contract"
+use Quiet from "./connect.contract"
+
+type Contact = {
+  id: string,
+  name: string,
+  email: string,
+  photo: string,
+}
+
+component PersonRow(person: Contact, key: string, choose: action(string), picked: bool = false, pickable: bool = false):
+  view:
+    button class=Row press=choose(person.id) testId=key aria-pressed=picked appearance="none" width="100%" height=72 padding="0 18px" box-sizing="border-box" border="none" background-color="transparent" display="flex" flex-direction="row" align-items="center" gap=12:
+      image person.photo alt="" width=48 height=48 border-radius=24 object-fit="cover" flex-shrink=0
+      column flex=1 min-width=0 gap=4 align-items="stretch":
+        text person.name text-align="left" font-size=15.5 font-weight=600 color="home.ink" white-space="nowrap" overflow="hidden" text-overflow="ellipsis"
+        if person.email != "":
+          text person.email text-align="left" font-size=12 color="home.time" white-space="nowrap" overflow="hidden" text-overflow="ellipsis"
+      if pickable:
+        row width=24 height=24 flex-shrink=0 box-sizing="border-box" border-radius=12 border-width=1 border-style="solid" border-color=(picked ? "home.button" : "home.dashed") background-color=(picked ? "home.button" : "home.page") align-items="center" justify-content="center":
+          if picked:
+            Icon(d="M20 6L9 17l-5-5", ink="home.buttonInk", size=14, line=2.4)
+
+component NewChatScreen(contacts: Contact[128], pick: action(string), add: action(string), problem: string, busy: bool, leave: action()):
+  state query = ""
+  derive wanted = query.trim().toLowerCase()
+  derive found = contacts.filter(c => c.name.toLowerCase().includes(wanted))
+
+  action edit(v: string):
+    query = v
+  action addTyped:
+    add(wanted)
+
+  view:
+    column width="100%" height="100%" box-sizing="border-box":
+      Header(title="New chat", leave=leave)
+      column padding="8px 18px" flex-shrink=0:
+        input class=Field type="text" inputmode="email" value=query input=edit placeholder="Name or email" aria-label="Name or email" testId="who"
+      if validEmail(query):
+        column padding="16px 18px" gap=14:
+          if problem != "":
+            Problem(message=problem)
+          Pill(label=(busy ? "Starting…" : "Start chat"), key="add-typed", choose=addTyped, off=busy)
+      elif found.length > 0:
+        list testId="contacts" listStyle="none" virtualized=true estimated-item-height=72 flex=1 min-height=0 width="100%":
+          for c in found key=c.id:
+            PersonRow(person=c, key=`contact-${c.id}`, choose=pick)
+      else:
+        column padding="24px 18px" gap=6:
+          text (wanted == "" ? "No contacts yet" : "No one by that name") testId="nobody" text-align="center" font-size=15 font-weight=600 color="home.ink"
+          text "Type a friend's full email address to start a chat." text-align="center" font-size=13 color="home.note"
+
+component NewContactScreen(contacts: Contact[128], startEmail: string, problem: string, busy: bool, save: action(string, string), leave: action()):
+  state name = ""
+  state email = startEmail
+  state error = ""
+
+  action editName(v: string):
+    name = v
+    error = ""
+  action editEmail(v: string):
+    email = v
+    error = ""
+  action submit:
+    let address = email.trim().toLowerCase()
+    if name.trim() == "":
+      error = "Enter a name."
+    elif !validEmail(address):
+      error = "Enter a full email address, like name@example.com."
+    elif contacts.filter(c => c.email == address).length > 0:
+      error = "That email is already in your contacts."
+    else:
+      save(name.trim(), address)
+
+  view:
+    column width="100%" height="100%" box-sizing="border-box":
+      Header(title="New contact", leave=leave)
+      column gap=12 padding="12px 18px":
+        input class=Field value=name input=editName maxlength=40 placeholder="Name" aria-label="Name" testId="contact-name"
+        input class=Field type="text" inputmode="email" value=email input=editEmail maxlength=80 placeholder="Email" aria-label="Email" testId="contact-email"
+        if error != "" || problem != "":
+          Problem(message=(error != "" ? error : problem))
+        Pill(label=(busy ? "Saving…" : "Save contact"), key="save-contact", choose=submit, off=busy)
+
+component NewCommunityScreen(contacts: Contact[128], problem: string, busy: bool, create: action(string, string[128]), leave: action()):
+  state name = ""
+  state chosen: string[128] = []
+  derive blank = name.trim() == "" || chosen.length == 0
+
+  action edit(v: string):
+    name = v
+  action toggle(id: string):
+    chosen = chosen.includes(id) ? chosen.filter(x => x != id) : chosen.concat([id]).slice(0, 128)
+  action submit:
+    if name.trim() != "" && chosen.length > 0:
+      create(name.trim(), chosen)
+
+  view:
+    column width="100%" height="100%" box-sizing="border-box":
+      Header(title="New community", leave=leave)
+      column padding="8px 18px 12px 18px" gap=10 flex-shrink=0:
+        input class=Field value=name input=edit maxlength=40 placeholder="Community name" aria-label="Community name" testId="community-name"
+        text (chosen.length == 0 ? "Choose who to add" : `${chosen.length} chosen`) testId="chosen" padding="0 6px" font-size=13 color="home.note"
+      list listStyle="none" virtualized=true estimated-item-height=72 flex=1 min-height=0 width="100%":
+        for c in contacts key=c.id:
+          PersonRow(person=c, key=`member-${c.id}`, choose=toggle, pickable=true, picked=chosen.includes(c.id))
+      column gap=8 padding="10px 18px calc(14px + env(safe-area-inset-bottom)) 18px" flex-shrink=0:
+        if problem != "":
+          Problem(message=problem)
+        Pill(label=(busy ? "Creating…" : "Create community"), key="create-community", choose=submit, off=blank || busy)
+
+component AddStoryScreen(pictures: string[5], publish: action(string), leave: action()):
+  state selected = "assets/avatars/luffy.jpg"
+  action choose(p: string):
+    selected = p
+  action submit:
+    publish(selected)
+
+  view:
+    column width="100%" height="100%" box-sizing="border-box":
+      Header(title="Add story", leave=leave)
+      column flex=1 min-height=0 align-items="center" justify-content="center" gap=20 padding="0 18px":
+        image selected alt="Your story picture" testId="story-preview" width=300 height=300 border-radius=28 object-fit="cover"
+        row justify-content="center" gap=10:
+          for p in pictures key=p:
+            button class=Press press=choose(p) testId=`story-pick-${p}` aria-label="Use this picture" aria-pressed=(p == selected) appearance="none" width=52 height=52 padding=2 box-sizing="border-box" border-radius=26 border-width=2 border-style="solid" border-color=(p == selected ? "home.icon" : "home.page") background-color="transparent":
+              image p alt="" width=44 height=44 border-radius=22 object-fit="cover"
+      column padding="12px 18px calc(16px + env(safe-area-inset-bottom)) 18px" flex-shrink=0:
+        Pill(label="Share story", key="share-story", choose=submit)
+
+component StoryScreen(photo: string, caption: string, remove: action(), leave: action()):
+  view:
+    column width="100%" height="100%" box-sizing="border-box":
+      Header(title="Your story", leave=leave)
+      column flex=1 min-height=0 align-items="center" justify-content="center" padding="0 18px":
+        image photo alt="Your story" testId="story-picture" width=320 height=320 border-radius=28 object-fit="cover"
+        if caption != "":
+          text caption testId="story-caption" margin-top=16 text-align="center" font-size=17 color="home.ink"
+      column padding="12px 18px calc(16px + env(safe-area-inset-bottom)) 18px" flex-shrink=0:
+        Pill(label="Delete story", key="delete-story", choose=remove)
+
+component DetailsScreen(name: string, photo: string, group: bool, online: bool, email: string, count: number, saved: bool, members: Contact[128], myName: string, myPhoto: string, message: action(), toggleContact: action(), openPerson: action(string), leave: action()):
+  view:
+    column width="100%" height="100%" box-sizing="border-box":
+      Header(title=(group ? "Community info" : "Contact info"), leave=leave)
+      scroll flex=1 min-height=0 width="100%":
+        column width="100%" padding-bottom="calc(16px + env(safe-area-inset-bottom))":
+          column align-items="center" padding="16px 18px 20px 18px":
+            image photo alt="" width=96 height=96 border-radius=48 object-fit="cover"
+            text name testId="detail-name" margin-top=12 text-align="center" font-size=20 font-weight=600 line-height=1.3 color="home.ink"
+            text (group ? `${count} ${count == 1 ? "member" : "members"}` : email) testId="detail-line" margin-top=4 text-align="center" font-size=13 color="home.time"
+            if !group && online:
+              text "online" margin-top=2 font-size=12 color="home.time"
+          if group:
+            text "Members" role="heading" aria-level=3 padding="4px 18px" font-size=15.5 font-weight=600 color="home.ink"
+            row width="100%" height=72 padding="0 18px" box-sizing="border-box" align-items="center" gap=12:
+              image myPhoto alt="" width=48 height=48 border-radius=24 object-fit="cover" flex-shrink=0
+              column flex=1 min-width=0 gap=4:
+                text myName font-size=15.5 font-weight=600 color="home.ink"
+                text "You" font-size=12 color="home.time"
+            for m in members key=m.id:
+              PersonRow(person=m, key=`person-${m.id}`, choose=openPerson)
+          else:
+            column padding="0 18px":
+              Pill(label="Message", key="message", choose=message)
+              Quiet(label=(saved ? "Remove contact" : "Add to contacts"), key="toggle-contact", choose=toggleContact)
+
+keyframes storyTime:
+  from scale="0.001 1"
+  to scale="1 1"
+
+// Someone else's story. The app closes it when the bar is full.
+component StoryViewScreen(story: Story, reply: action(), leave: action()):
+  view:
+    column width="100%" height="100%" box-sizing="border-box" gap=12 padding="8px 12px calc(12px + env(safe-area-inset-bottom)) 12px":
+      column flex=1 min-height=0 box-sizing="border-box" width="100%" padding=16 border-radius=28 background-color=(story.tone == 1 ? "story.blue" : story.tone == 2 ? "story.plum" : "story.green"):
+        view width="100%" height=4 border-radius=2 overflow="hidden" background-color="story.track":
+          view width="100%" height=4 background-color="story.ink" transform-origin="0% 50%" animation="storyTime 5000ms linear both"
+        row align-items="center" gap=10 padding="12px 0 0 0":
+          image story.photo alt="" width=36 height=36 border-radius=18 object-fit="cover" flex-shrink=0
+          text story.name testId="story-name" flex=1 min-width=0 font-size=15 font-weight=600 color="story.ink" white-space="nowrap" overflow="hidden" text-overflow="ellipsis"
+          button id="back" class=Press press=leave testId="back" aria-label="Close story" appearance="none" width=44 height=44 flex-shrink=0 padding=0 border="none" background-color="transparent" display="flex" align-items="center" justify-content="center":
+            Icon(d="M18 6L6 18M6 6l12 12", ink="story.ink", size=22, line=1.8)
+        column flex=1 min-height=0 align-items="center" justify-content="center" padding="0 12px":
+          if story.picture != "":
+            image story.picture alt="" testId="story-image" width=300 height=300 border-radius=24 object-fit="cover"
+          else:
+            text story.text testId="story-text" text-align="center" font-size=26 font-weight=600 line-height=1.35 color="story.ink"
+      Pill(label="Reply", key="reply", choose=reply)

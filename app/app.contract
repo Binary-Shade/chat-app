@@ -1,0 +1,1100 @@
+// Chater. Everything shown comes from the server.
+use EmptyState from "exact:content"
+use ChatScreen, Message, Reaction from "./chat.contract"
+use Chat, Stories, Loading, LoadError, ConversationRow, BottomBar, MenuItem, Story, Backdrop, Soft, menuIn, popIn from "./home.contract"
+use Icon, Press, validEmail from "./ui.contract"
+use ProfileScreen, NameScreen from "./profile.contract"
+use AuthScreen from "./auth.contract"
+use Contact, NewChatScreen, NewContactScreen, NewCommunityScreen, AddStoryScreen, StoryScreen, StoryViewScreen, DetailsScreen from "./screens.contract"
+use ConnectScreen, Peer from "./connect.contract"
+use bumps, Bump from "local/bump"
+
+font "Plus Jakarta Sans" = "assets/fonts/PlusJakartaSans.ttf"
+
+routes nav:
+  tab chats "/":
+    chat "/chat/:id"
+    info "/chat/:id/info"
+    compose "/new"
+    contact "/contacts/new"
+    community "/communities/new"
+    storyNew "/story/new"
+    storyMine "/story/mine"
+    storyView "/stories/:id"
+    find "/search"
+    connect "/connect"
+  tab settings "/settings"
+    rename "/settings/name"
+
+type LiveEvent = {
+  kind: string,
+  conversation_id: string,
+  user_id: string,
+  online: bool,
+  // Sent with typing and connect events only.
+  typing: bool = false,
+  name: string = "",
+  request_id: string? = none,
+}
+source events() -> LiveEvent:
+  url "wss://192.168.1.2:8787/v1/ws"
+source authenticate(ticket: string) -> bool:
+  socket events
+  body json
+source typingSignal(kind: string, conversation_id: string, typing: bool) -> bool:
+  socket events
+  body json
+
+// What one read of the server returns: the list, and the open chat's messages.
+type Sync = {
+  error: string,
+  me: string,
+  chats: Chat[256],
+  chat: string,
+  messages: Message[512],
+  // Recent messages of chats that are not open, to read offline.
+  others: Message[160],
+  first: number,
+  more: bool,
+}
+
+type Catalog = {
+  ok: bool,
+  reactions: Reaction[64],
+}
+
+type Sent = {
+  id: string,
+  ok: bool,
+  status: string,
+}
+
+type Opened = {
+  error: string,
+  chat: Chat[1],
+}
+
+type Account = {
+  id: string,
+  error: string,
+  email: string,
+  name: string,
+  photo: string,
+  notify: bool,
+}
+
+type People = {
+  ok: bool,
+  contacts: Contact[256],
+  stories: Story[16],
+  mine: Story[1],
+}
+
+type Members = {
+  chat: string,
+  members: Contact[128],
+}
+
+type Done = {
+  ok: bool,
+  error: string,
+}
+
+// A request to connect, from them or from me.
+type Ask = {
+  id: string,
+  incoming: bool,
+  peer: Peer,
+}
+
+type Lobby = {
+  ok: bool,
+  nearby: Peer[8],
+  requests: Ask[8],
+}
+
+type Asked = {
+  ok: bool,
+  id: string,
+  pending: bool,
+  error: string,
+}
+
+type Accepted = {
+  ok: bool,
+  chat: string,
+  error: string,
+}
+
+// Direct chats with people who are not saved contacts.
+fn unsaved(chats: Chat[256], contacts: Contact[256]) -> Contact[256]:
+  let known = `,${contacts.map(c => c.id).join(",")},`
+  chats.filter(c => !c.group && !known.includes(`,${c.peer},`)).map(c => Contact(id=c.peer, name=c.name, email=c.email, photo=c.photo))
+
+fn matches(c: Chat, q: string) -> bool = c.name.toLowerCase().includes(q.trim().toLowerCase()) || c.preview.toLowerCase().includes(q.trim().toLowerCase())
+
+// HH:mm on the person's clock, from Unix milliseconds and the zone's offset in minutes.
+fn clockTime(ms: number, offset: number) -> string:
+  let minutes = (floor(ms / 60000) + offset) % 1440
+  let hour = floor(minutes / 60)
+  let minute = minutes % 60
+  `${hour < 10 ? "0" : ""}${hour}:${minute < 10 ? "0" : ""}${minute}`
+
+// What the phone keeps for reading offline. A saved value over 256 KiB would not be written.
+fn keepable(all: Message[512]) -> Message[512]:
+  let recent = all.slice(max(0, all.length - 200), all.length)
+  sum(recent.map(m => m.body.length)) <= 60000 ? recent : recent.slice(max(0, recent.length - 40), recent.length)
+
+// A chat's saved messages, then those still on their way.
+fn threadOf(chat: string, messages: Message[512], outbox: Message[64]) -> Message[576]:
+  let saved = messages.filter(x => x.chat == chat)
+  // A message can only be both saved and waiting among the newest ones.
+  let newest = saved.slice(max(0, saved.length - 64), saved.length)
+  let waiting = outbox.filter(o => o.chat == chat && newest.filter(m => m.id == o.id).length == 0)
+  saved.concat(waiting)
+
+component App:
+  state query = ""
+  state onlyUnread = false
+  // Kept across launches, so chats show at once and unsent messages are not lost.
+  state chats: Chat[256] = [] persist
+  state messages: Message[512] = []
+  // The latest of them, kept on the phone so chats can be read without the server.
+  state saved: Message[512] = [] persist
+  state outbox: Message[64] = [] persist
+  // The server's reactions, kept for the next launch.
+  state catalog: Reaction[64] = [] persist
+  state contacts: Contact[256] = []
+  derive people = contacts.concat(unsaved(chats, contacts)).slice(0, 128)
+  state stories: Story[16] = []
+  state myStories: Story[1] = []
+  derive storyImage = match myStories.at(0) { case some(s) => s.picture != "" ? s.picture : myPhoto, case none => "" }
+  derive storyCaption = match myStories.at(0) { case some(s) => s.text, case none => "" }
+  state sent = 0
+  state signedIn = false
+  state starting = true
+  state connected = false
+  state myId = "" persist
+  state myName = "" persist
+  state myEmail = "" persist
+  state myPhoto = "assets/avatars/luffy.jpg" persist
+  mutation session as shape Account then sessionChanged
+  mutation ticketResult as shape string then joinSocket
+  mutation joined as shape bool queue
+  mutation inbox as shape Sync then synced
+  mutation posted as shape Sent queue then sendDone
+  mutation opened as shape Opened then chatOpened
+  // Each change on the server raises `wanted`; one read runs at a time.
+  state wanted = 0
+  state taken = ""
+  derive openId = top(nav).name == "chat" || top(nav).name == "info" ? top(nav).params.id : ""
+  derive want = `${wanted}:${openId}`
+  task syncing when signedIn && want != taken && !pending(inbox) key=`${want}:${pending(inbox)}`:
+    after(1, sync)
+  action sync:
+    taken = want
+    send inbox = syncChats(myId, openId, olderChat == openId ? olderFrom : 0, time.utcOffset, time.epochAtZero + performanceNow(), messages.map(m => m.server).join(" "))
+  action synced:
+    refreshing = false
+    loadingOlder = false
+    match inbox:
+      some(r):
+        if r.error == "signed-out":
+          clearAccount()
+        elif r.error != "":
+          offline = true
+          loadFailed = chats.length == 0
+          loading = false
+          chats = chats.map(c => c with { online: false })
+        elif signedIn && r.me == myId:
+          offline = false
+          loadFailed = false
+          loading = false
+          chats = r.chats
+          // The open chat goes last, so it is the last to be dropped.
+          let older = messages.filter(x => x.chat != r.chat && r.others.filter(o => o.chat == x.chat).length == 0)
+          let ofOpen = r.chat != "" ? r.messages : messages.filter(x => x.chat == r.chat)
+          let merged = older.concat(r.others).concat(ofOpen)
+          let kept = merged.slice(-512)
+          messages = kept
+          saved = keepable(kept)
+          // Someone used a reaction added since the list was read.
+          if kept.filter(m => m.tallies.filter(t => catalog.filter(c => c.emoji == t.emoji).length == 0).length > 0).length > 0:
+            refreshReactions()
+          if r.chat != "":
+            olderChat = r.chat
+            olderFrom = r.first
+            threadMore = r.more
+      none:
+        offline = true
+        loadFailed = chats.length == 0
+        loading = false
+        chats = chats.map(c => c with { online: false })
+  resource live = events() when signedIn as shape LiveEvent?
+  task launch when starting:
+    after(1, start)
+  action start:
+    starting = false
+    // Who was online last time says nothing now.
+    chats = chats.map(c => c with { online: false })
+    // Anything still on its way when the app closed was not confirmed.
+    messages = saved
+    // A picked file is gone after a launch, so an unsent photo cannot be retried.
+    outbox = outbox.filter(x => x.media == "").map(x => x.status == "sending" ? x with { status: "failed" } : x)
+    restore()
+  action restore:
+    send session = account("restore", "", "", "")
+  action sessionChanged:
+    match session:
+      some(user):
+        authError = user.error
+        if user.error == "":
+          if user.email == "":
+            clearAccount()
+          else:
+            let bare = user.id != myId || chats.length == 0
+            if user.id != myId:
+              chats = []
+              messages = []
+              saved = []
+              outbox = []
+            let arriving = !signedIn
+            myId = user.id
+            myName = user.name
+            myEmail = user.email
+            myPhoto = user.photo
+            notify = user.notify
+            signup = false
+            signedIn = true
+            loading = bare
+            if arriving:
+              refreshPeople()
+              refreshReactions()
+        elif !signedIn && myId != "":
+          // Signed in before, but the server cannot be reached: show what was saved.
+          signedIn = true
+          offline = true
+          loading = false
+      none:
+        authError = "Please try again."
+  mutation listing as shape Catalog then catalogRead
+  action refreshReactions:
+    send listing = reactionList()
+  action catalogRead:
+    match listing:
+      some(r):
+        if r.ok:
+          catalog = r.reactions
+      none:
+        catalog = catalog
+  mutation social as shape People queue then peopleSynced
+  action refreshPeople:
+    send social = syncPeople()
+  action peopleSynced:
+    match social:
+      some(r):
+        if r.ok && signedIn:
+          contacts = r.contacts
+          stories = r.stories
+          myStories = r.mine
+      none:
+        myStories = myStories
+  action socketOpened:
+    connected = false
+    send ticketResult = socketTicket()
+  action joinSocket:
+    match ticketResult:
+      some(value):
+        if signedIn && value != "":
+          send joined = authenticate(value)
+        elif signedIn && !pending(session):
+          restore()
+      none:
+        connected = false
+  // Typing and connect events are handled here. Any other event, and the greeting after
+  // each reconnect, means: read again.
+  action received:
+    connected = true
+    match live:
+      some(e):
+        if e.kind == "typing":
+          if e.typing:
+            typingChat = e.conversation_id
+            typingBeat = typingBeat + 1
+          elif typingChat == e.conversation_id:
+            typingChat = ""
+        elif e.kind.startsWith("connect."):
+          heard(e.kind, e.user_id, e.name, match e.request_id { case some(id) => id, case none => "" }, e.conversation_id)
+        else:
+          if e.kind == "message.created" && e.conversation_id == typingChat && e.user_id != myId:
+            typingChat = ""
+          wanted = wanted + 1
+      none:
+        wanted = wanted + 1
+  state typingChat = ""
+  state typingBeat = 0
+  task typingExpires when typingChat != "" key=typingBeat:
+    after(5000, clearTyping)
+  action clearTyping:
+    typingChat = ""
+  // The chat I have told others I am writing in.
+  state myTyping = ""
+  state myTypingAt = 0
+  state keystrokes = 0
+  mutation signalled as shape bool queue
+  action typed(chat: string, writing: bool):
+    if !writing:
+      stopTyping()
+    elif connected:
+      let at = performanceNow()
+      keystrokes = keystrokes + 1
+      if myTyping != chat || at - myTypingAt > 3000:
+        send signalled = typingSignal("typing", chat, true)
+        myTyping = chat
+        myTypingAt = at
+  task typingIdle when myTyping != "" key=keystrokes:
+    after(4000, stopTyping)
+  action stopTyping:
+    if myTyping != "":
+      if connected:
+        send signalled = typingSignal("typing", myTyping, false)
+      myTyping = ""
+  state signup = false
+  state authError = ""
+  state loading = true
+  state offline = false
+  state loadFailed = false
+  state refreshing = false
+  state olderChat = ""
+  state olderFrom = 0
+  state threadMore = false
+  state startProblem = ""
+  state loadingOlder = false
+  state draftEmail = ""
+  state placeholderRows: number[5] = [1, 2, 3, 4, 5]
+  state nameDraft = ""
+  state pickingPhoto = false
+  state notify = true
+  state profileProblem = ""
+  state pictures: string[5] = ["assets/avatars/luffy.jpg", "assets/avatars/saitama.jpg", "assets/avatars/uzumaki.jpg", "assets/avatars/oggy.jpg", "assets/avatars/baiju.jpg"]
+  state menuOpen = false
+  state menuClosing = false
+  state optionsOpen = false
+  state optionsClosing = false
+  // The message just sent, which slides into the thread.
+  state fresh = ""
+  resource time = exactTime()
+  // Connecting by tap: "looking", "found", "asked", "waiting" or "connected".
+  state linkPhase = "looking"
+  state linkPeer: Peer[1] = []
+  state linkRequest = ""
+  state linkChat = ""
+  state linkProblem = ""
+  state around: Peer[8] = []
+  state lobbyOn = false
+  state lobbyBeat = 0
+  state feltBumps = 0
+  state feltTap = false
+  derive onConnect = top(nav).name == "connect"
+  resource motion = bumps() when top(nav).name == "connect" as shape Bump else empty()
+  derive shown = chats.filter(c => !onlyUnread || c.unread > 0).map(c => c with { typing: c.id == typingChat })
+  derive found = chats.filter(c => matches(c, query))
+  action switchMode:
+    signup = !signup
+    authError = ""
+  action submitAuth(name: string, email: string, password: string):
+    let address = email.trim().toLowerCase()
+    if signup && name.trim() == "":
+      authError = "Enter your name."
+    elif !validEmail(address):
+      authError = "Enter a full email address, like name@example.com."
+    elif password.length < 8:
+      authError = "Use at least 8 characters for the password."
+    elif !pending(session):
+      authError = ""
+      send session = account(signup ? "signup" : "login", name, address, password)
+  action reconnect:
+    loading = chats.length == 0
+    loadFailed = false
+    wanted = wanted + 1
+    refreshPeople()
+  action reload:
+    refreshing = true
+    wanted = wanted + 1
+    refreshPeople()
+  action loadOlder(chat: string):
+    if chat == olderChat && threadMore && !loadingOlder && !offline:
+      loadingOlder = true
+      olderFrom = max(1, olderFrom - 30)
+      wanted = wanted + 1
+  state rosterChat = ""
+  state roster: Contact[128] = []
+  mutation rostered as shape Members then rosterDone
+  // An open community needs its members, to offer them for tagging.
+  state rosterAsked = ""
+  derive openGroup = chats.filter(c => c.id == openId && c.group).length > 0
+  task rosterNeeded when signedIn && openGroup && rosterAsked != openId key=openId:
+    after(1, loadRoster)
+  action loadRoster:
+    rosterAsked = openId
+    send rostered = groupMembers(openId, myId)
+  action openDetails(id: string):
+    nav = push(nav, path("info", id))
+    startProblem = ""
+    if chats.filter(c => c.id == id && c.group).length > 0:
+      send rostered = groupMembers(id, myId)
+  action rosterDone:
+    match rostered:
+      some(r):
+        rosterChat = r.chat
+        roster = r.members
+      none:
+        rosterChat = ""
+  action confirmLogOut:
+    if !pending(session):
+      send session = account("logout", "", "", "")
+  action clearAccount:
+    connected = false
+    nav = select(nav, "chats")
+    signedIn = false
+    pickingPhoto = false
+    onlyUnread = false
+    loadFailed = false
+    refreshing = false
+    loading = true
+    offline = false
+    chats = []
+    messages = []
+    saved = []
+    outbox = []
+    contacts = []
+    stories = []
+    myStories = []
+    roster = []
+    rosterChat = ""
+    rosterAsked = ""
+    typingChat = ""
+    myTyping = ""
+    lobbyOn = false
+    around = []
+    myId = ""
+    myName = ""
+    myEmail = ""
+    myPhoto = "assets/avatars/luffy.jpg"
+    wanted = 0
+    taken = ""
+    olderChat = ""
+    olderFrom = 0
+
+  // Someone picked from a list: their chat if there is one, otherwise a new one.
+  action openPerson(id: string):
+    match chats.filter(c => !c.group && c.peer == id).at(0):
+      some(c):
+        nav = replace(nav, path("chat", c.id))
+      none:
+        match people.concat(roster).filter(p => p.id == id && p.email != "").at(0):
+          some(p):
+            addTyped(p.email)
+          none:
+            startProblem = ""
+  action openCompose:
+    startProblem = ""
+    nav = replace(nav, "/new")
+  action addTyped(email: string):
+    if !pending(opened):
+      startProblem = ""
+      send opened = openChat(myId, email, time.utcOffset, time.epochAtZero + performanceNow())
+  action createCommunity(name: string, members: string[128]):
+    if !pending(opened):
+      startProblem = ""
+      send opened = createGroup(myId, name, members, time.utcOffset, time.epochAtZero + performanceNow())
+  action chatOpened:
+    match opened:
+      some(r):
+        startProblem = r.error
+        match r.chat.at(0):
+          some(c):
+            if chats.filter(x => x.id == c.id).length == 0:
+              chats = r.chat.concat(chats).slice(0, 256)
+            if top(nav).name == "compose" || top(nav).name == "community" || top(nav).name == "info":
+              nav = replace(nav, path("chat", c.id))
+          none:
+            startProblem = r.error
+      none:
+        startProblem = "Please try again."
+  mutation savedContact as shape Opened then contactSaved
+  mutation removedContact as shape Done then contactRemoved
+  action saveContact(name: string, email: string):
+    if !pending(savedContact):
+      startProblem = ""
+      send savedContact = saveContact(myId, name, email, time.utcOffset, time.epochAtZero + performanceNow())
+  action contactSaved:
+    match savedContact:
+      some(r):
+        startProblem = r.error
+        refreshPeople()
+        match r.chat.at(0):
+          some(c):
+            if chats.filter(x => x.id == c.id).length == 0:
+              chats = r.chat.concat(chats).slice(0, 256)
+            if top(nav).name == "contact":
+              nav = replace(nav, path("chat", c.id))
+          none:
+            startProblem = r.error
+      none:
+        startProblem = "Please try again."
+  action toggleContact(peer: string, name: string, email: string):
+    if contacts.filter(p => p.id == peer).length > 0:
+      send removedContact = removeContact(peer)
+    else:
+      saveContact(name, email)
+  action contactRemoved:
+    refreshPeople()
+
+  mutation lobby as shape Lobby then lobbySynced
+  mutation leftLobby as shape bool queue
+  mutation bumped as shape bool queue
+  mutation asked as shape Asked then askDone
+  mutation accepted as shape Accepted then acceptDone
+  mutation dropped as shape bool queue
+  action openConnect:
+    close("newmenu")
+    menuOpen = false
+    resetLink()
+    feltBumps = motion.count
+    nav = push(nav, "/connect")
+  // Being on the screen is what makes me visible to others, so it is renewed while there.
+  task lobbyEnter when signedIn && onConnect && !lobbyOn:
+    after(1, enterLobby)
+  action enterLobby:
+    lobbyOn = true
+    send lobby = connectOpen()
+  task lobbyRenew when lobbyOn && onConnect key=lobbyBeat:
+    after(15000, renewLobby)
+  action renewLobby:
+    lobbyBeat = lobbyBeat + 1
+    send lobby = connectOpen()
+  task lobbyExit when lobbyOn && !onConnect:
+    after(1, leaveLobby)
+  action leaveLobby:
+    if linkRequest != "":
+      send dropped = connectDrop(linkRequest)
+    lobbyOn = false
+    around = []
+    send leftLobby = connectClose()
+    resetLink()
+  action resetLink:
+    linkPhase = "looking"
+    linkPeer = []
+    linkRequest = ""
+    linkProblem = ""
+  action lobbySynced:
+    match lobby:
+      some(r):
+        if r.ok && onConnect:
+          around = r.nearby
+          match r.requests.filter(q => q.incoming).at(0):
+            some(q):
+              if linkPhase != "connected":
+                linkPeer = [q.peer]
+                linkRequest = q.id
+                linkPhase = "asked"
+            none:
+              linkProblem = linkProblem
+      none:
+        linkProblem = "Could not look for people nearby."
+  action heard(kind: string, user: string, name: string, request: string, chat: string):
+    let listed = around.filter(p => p.id == user).at(0)
+    let them = match listed { case some(p) => p, case none => Peer(id=user, name=name, email="", photo="assets/avatars/luffy.jpg", order=0) }
+    if kind == "connect.nearby":
+      if onConnect:
+        send lobby = connectOpen()
+    elif kind == "connect.matched":
+      if onConnect && linkPhase == "looking":
+        linkPeer = [them]
+        linkPhase = "found"
+        feltTap = false
+    elif kind == "connect.requested":
+      if onConnect && linkPhase != "connected":
+        linkPeer = [them]
+        linkRequest = request
+        linkPhase = "asked"
+        linkProblem = ""
+    elif kind == "connect.accepted":
+      wanted = wanted + 1
+      refreshPeople()
+      if onConnect:
+        linkPeer = [them]
+        linkRequest = ""
+        linkChat = chat
+        linkPhase = "connected"
+        linkProblem = ""
+    elif kind == "connect.cancelled" && request == linkRequest && linkPhase != "connected":
+      resetLink()
+  task jolted when onConnect && linkPhase == "looking" && motion.count > 0 && motion.count != feltBumps key=motion.count:
+    after(1, felt)
+  action felt:
+    feltBumps = motion.count
+    feltTap = true
+    send bumped = connectBump()
+  task tapAnswered when feltTap key=feltBumps:
+    after(3000, forgetTap)
+  action forgetTap:
+    feltTap = false
+  action pickPeer(id: string):
+    let picked = around.filter(p => p.id == id).slice(0, 1)
+    linkPeer = picked
+    linkProblem = ""
+    if picked.length > 0:
+      linkPhase = "found"
+  action offerLink:
+    match linkPeer.at(0):
+      some(p):
+        linkPhase = "waiting"
+        linkProblem = ""
+        send asked = connectAsk(p.id)
+      none:
+        resetLink()
+  action askDone:
+    match asked:
+      some(r):
+        if r.ok && linkPhase == "waiting":
+          linkRequest = r.id
+        elif r.ok:
+          send dropped = connectDrop(r.id)
+        elif r.pending:
+          // They asked first: show their request.
+          send lobby = connectOpen()
+        else:
+          linkPhase = "found"
+          linkProblem = r.error
+      none:
+        linkPhase = "found"
+  action acceptLink:
+    if linkRequest != "" && !pending(accepted):
+      send accepted = connectAccept(linkRequest)
+  action acceptDone:
+    match accepted:
+      some(r):
+        if r.ok:
+          linkRequest = ""
+          linkChat = r.chat
+          linkPhase = "connected"
+          wanted = wanted + 1
+          refreshPeople()
+        else:
+          resetLink()
+          linkProblem = r.error
+      none:
+        resetLink()
+  action rejectLink:
+    feltBumps = motion.count
+    if linkRequest != "":
+      send dropped = connectDrop(linkRequest)
+    resetLink()
+  // A request lasts a minute on the server, which does not report its end.
+  task linkExpires when onConnect && (linkPhase == "waiting" || linkPhase == "asked") key=linkRequest:
+    after(60000, resetLink)
+  action sayHello:
+    nav = replace(nav, path("chat", linkChat))
+  action openContact:
+    close("newmenu")
+    menuOpen = false
+    startProblem = ""
+    nav = push(nav, "/contacts/new")
+  action openCommunity:
+    close("newmenu")
+    menuOpen = false
+    startProblem = ""
+    nav = push(nav, "/communities/new")
+  action openAddStory:
+    nav = push(nav, "/story/new")
+  action openStory(id: string):
+    nav = push(nav, path("storyView", id))
+  task storyPlaying when top(nav).name == "storyView" key=`${top(nav).id}`:
+    after(5000, goBack)
+  action openMyStory:
+    nav = push(nav, "/story/mine")
+  mutation storyChanged as shape Done queue then storyDone
+  action shareStory(picture: string):
+    send storyChanged = publishStory(picture)
+    nav = back(nav)
+  action deleteStory:
+    myStories = []
+    send storyChanged = removeStory()
+    nav = back(nav)
+  action storyDone:
+    refreshPeople()
+
+  action goHome:
+    nav = select(nav, "chats")
+  action goProfile:
+    nav = select(nav, "settings")
+  action togglePicking:
+    pickingPhoto = !pickingPhoto
+  mutation edited as shape Account queue then editDone
+  action choosePhoto(path: string):
+    myPhoto = path
+    pickingPhoto = false
+    profileProblem = ""
+    send edited = editProfile("", path, "")
+  action editDone:
+    match edited:
+      some(user):
+        profileProblem = user.error
+        if user.error != "":
+          // Show what the server has.
+          restore()
+      none:
+        profileProblem = "Your change was not saved."
+  state uploading = false
+  mutation pictured as shape Account queue then pictureDone
+  action choosePicture(path: string, kind: string):
+    // The picked file shows while it uploads.
+    myPhoto = path
+    uploading = true
+    pickingPhoto = false
+    profileProblem = ""
+    send pictured = uploadAvatar(path, kind)
+  action pictureDone:
+    uploading = false
+    match pictured:
+      some(user):
+        profileProblem = user.error
+        if user.error == "":
+          myPhoto = user.photo
+        else:
+          restore()
+      none:
+        profileProblem = "Your photo was not saved."
+        restore()
+  action openName:
+    nameDraft = myName
+    nav = push(nav, "/settings/name")
+  action editName(v: string):
+    nameDraft = v
+  action saveName:
+    if nameDraft.trim() != "":
+      let next = nameDraft.trim()
+      myName = next
+      profileProblem = ""
+      send edited = editProfile(next, "", "")
+      nav = back(nav)
+  action setNotify(on: bool):
+    notify = on
+    profileProblem = ""
+    send edited = editProfile("", "", on ? "on" : "off")
+  action clearCache:
+    showModal("cache-note")
+  action clearSaved:
+    chats = []
+    messages = []
+    saved = []
+    loading = true
+    wanted = wanted + 1
+    refreshPeople()
+  action logOut:
+    showModal("logout-confirm")
+  action openSearch:
+    query = ""
+    nav = push(nav, "/search")
+  action toggleUnread:
+    optionsClosing = true
+    onlyUnread = !onlyUnread
+  action openOptions:
+    optionsClosing = false
+    optionsOpen = true
+    showModal("chatmenu")
+  action dismissOptions:
+    optionsClosing = true
+  task optionsLeaving when optionsClosing key="options":
+    after(150, closeOptions)
+  action closeOptions:
+    close("chatmenu")
+    optionsOpen = false
+    optionsClosing = false
+  action openMenu:
+    menuClosing = false
+    menuOpen = true
+    showModal("newmenu")
+  // The card fades out before the dialog closes.
+  action dismissMenu:
+    menuClosing = true
+  task menuLeaving when menuClosing key="menu":
+    after(190, closeMenu)
+  action closeMenu:
+    close("newmenu")
+    menuOpen = false
+    menuClosing = false
+  action startChat:
+    close("newmenu")
+    menuOpen = false
+    startProblem = ""
+    nav = push(nav, "/new")
+  action follow(url: string):
+    if url.startsWith("/chat/"):
+      let tapped = url.slice(6, url.length)
+      chats = chats.map(c => c.id == tapped ? c with { unread: 0 } : c)
+    nav = go(nav, url)
+  action deliver(chat: string, body: string):
+    let at = time.epochAtZero + performanceNow()
+    let now = clockTime(at, time.utcOffset)
+    let id = `${floor(at)}-${sent}`
+    let newDay = match threadOf(chat, messages, outbox).at(-1) { case some(last) => last.day != "Today", case none => true }
+    let message = Message(id=id, chat=chat, body=body, mine=true, sender="", time=now, day="Today", newDay=newDay, status="sending")
+    outbox = outbox.slice(max(0, outbox.length - 63), outbox.length).concat([message])
+    // Sending from further up the history returns to the newest message.
+    scrollIntoView("transcript", id, block="end")
+    sent = sent + 1
+    fresh = id
+    let updated = chats.filter(c => c.id == chat).map(c => c with { preview: body, time: now, status: "sending" })
+    chats = updated.concat(chats.filter(c => c.id != chat))
+    send posted = sendMessage(chat, id, body)
+  action deliverPhoto(chat: string, path: string, kind: string):
+    let at = time.epochAtZero + performanceNow()
+    let now = clockTime(at, time.utcOffset)
+    let id = `${floor(at)}-${sent}`
+    let newDay = match threadOf(chat, messages, outbox).at(-1) { case some(last) => last.day != "Today", case none => true }
+    let message = Message(id=id, chat=chat, body="", mine=true, sender="", time=now, day="Today", newDay=newDay, status="sending", media=path, tall=220, kind=kind)
+    outbox = outbox.slice(max(0, outbox.length - 63), outbox.length).concat([message])
+    scrollIntoView("transcript", id, block="end")
+    sent = sent + 1
+    fresh = id
+    let updated = chats.filter(c => c.id == chat).map(c => c with { preview: "📷 Photo", time: now, status: "sending" })
+    chats = updated.concat(chats.filter(c => c.id != chat))
+    send posted = sendPhoto(chat, id, path, kind)
+  mutation reacted as shape Done queue then reactDone
+  action react(chat: string, message: string, emoji: string):
+    send reacted = react(chat, message, emoji)
+  // The reply to a reaction is read back with the rest of the chat.
+  action reactDone:
+    wanted = wanted + 1
+  action sendDone:
+    match posted:
+      some(r):
+        if r.ok:
+          let done = outbox.filter(x => x.id == r.id && messages.filter(m => m.id == r.id).length == 0).map(x => x with { status: r.status })
+          outbox = outbox.filter(x => x.id != r.id)
+          let merged = messages.concat(done)
+          let kept = merged.slice(-512)
+          messages = kept
+          saved = keepable(kept)
+        else:
+          outbox = outbox.map(x => x.id == r.id ? x with { status: "failed" } : x)
+        wanted = wanted + 1
+      none:
+        outbox = outbox.map(x => x.status == "sending" ? x with { status: "failed" } : x)
+  task settled when fresh != "" key=fresh:
+    after(400, clearFresh)
+  action clearFresh:
+    fresh = ""
+  action retry(id: string):
+    match outbox.filter(x => x.id == id).at(0):
+      some(m):
+        outbox = outbox.map(x => x.id == id ? x with { status: "sending" } : x)
+        if m.media == "":
+          send posted = sendMessage(m.chat, m.id, m.body)
+        else:
+          send posted = sendPhoto(m.chat, m.id, m.media, m.kind)
+      none:
+        fresh = ""
+  action goBack:
+    nav = back(nav)
+  action search(v: string):
+    query = v
+
+  view:
+    main viewport-fit="cover"
+      navigationKey=`${top(nav).id}`
+      navigationBack="back"
+      interactive-widget="resizes-content"
+      navigate=follow
+      testId="app"
+      width="100%"
+      height="100%"
+      position="relative"
+      background-color="home.page"
+      color="home.ink"
+      font-family="family.ui"
+      column position="absolute" inset=0 inert=(!signedIn):
+        for t in nav.tabs key=t.name:
+          column role="tabpanel" id=`panel-${t.name}` position="absolute" inset=0:
+            for e in t.stack key=e.id:
+              column navigationKey=`${e.id}`
+                position="absolute"
+                inset=0
+                box-sizing="border-box"
+                padding-top="env(safe-area-inset-top)"
+                background-color="home.page"
+                if e.name == "chats":
+                  column width="100%" height="100%" box-sizing="border-box":
+                    header display="flex" align-items="center" padding="14px 8px 16px 18px" flex-shrink=0:
+                      if connected && !pending(live):
+                        text "Live" testId="live-status" font-size=13 color="home.note" margin-right=8
+                      text "Chater" role="heading" aria-level=1 flex=1 font-size=21 font-weight=600 color="home.ink" white-space="nowrap"
+                      button class=Press press=openSearch testId="search-open" aria-label="Search" appearance="none" width=44 height=44 padding=0 border="none" background-color="transparent" display="flex" align-items="center" justify-content="center":
+                        Icon(d="M3 11a8 8 0 1 0 16 0a8 8 0 1 0 -16 0M21 21l-4.3-4.3", size=24, line=1.7)
+                    if loadFailed && !loading:
+                      column flex=1 min-height=0:
+                        LoadError(again=reconnect)
+                    else:
+                      column flex=1 min-height=0 width="100%":
+                        if offline:
+                          row testId="offline" role="status" align-items="center" gap=10 margin="0 18px 14px 18px" padding="0 6px 0 16px" min-height=44 border-radius=14 background-color="home.field" flex-shrink=0:
+                            text "You're offline. Showing saved chats." flex=1 font-size=13 color="home.ink"
+                            button class=Press press=reconnect testId="reconnect" appearance="none" height=44 padding="0 10px" border="none" background-color="transparent":
+                              text "Retry" font-size=13 font-weight=700 color="home.ink"
+                        Stories(stories=stories, mine=storyImage, addStory=openAddStory, viewStory=openMyStory, open=openStory)
+                        row align-items="center" padding="20px 8px 6px 18px" flex-shrink=0:
+                          text (onlyUnread ? "Unread" : "Chats") testId="section" role="heading" aria-level=2 flex=1 font-size=21 font-weight=600 color="home.ink"
+                          button class=Press press=openOptions testId="more" aria-label="More options" appearance="none" width=44 height=44 padding=0 border="none" background-color="transparent" display="flex" align-items="center" justify-content="center":
+                            Icon(d="M5 12h.01M12 12h.01M19 12h.01", size=24, line=2.6)
+                        if loading:
+                          column flex=1 min-height=0 overflow="hidden":
+                            Loading(rows=placeholderRows)
+                        elif shown.length == 0:
+                          column flex=1 min-height=0:
+                            EmptyState(symbol="symbol:messages", title=(onlyUnread ? "All caught up" : "No chats yet"), message=(onlyUnread ? "You have no unread chats." : "Tap + and choose New Chat."))
+                        else:
+                          list id=`chats-${e.id}` testId="chats" refresh=reload refreshing=refreshing accent-color="badge.fill" listStyle="none" virtualized=true estimated-item-height=86 flex=1 min-height=0 width="100%" padding-bottom="calc(84px + env(safe-area-inset-bottom))":
+                            for c in shown key=c.id:
+                              ConversationRow(chat=c, delivery=c.status, stamp=c.time, tagged=(c.group && c.unread > 0 && c.preview.toLowerCase().includes(`@${myName.toLowerCase()}`)))
+                elif e.name == "find":
+                  column width="100%" height="100%":
+                    row align-items="center" gap=4 padding="8px 18px 8px 6px" flex-shrink=0:
+                      button id="back" class=Press press=goBack testId="back" aria-label="Back" appearance="none" width=48 height=48 padding=0 border="none" background-color="transparent" display="flex" align-items="center" justify-content="center":
+                        image "symbol:back" aria-hidden="true" font-size=24 color="home.icon"
+                      input type="search" value=query input=search autofocus=true placeholder="Search" aria-label="Search chats" testId="search" flex=1 min-width=0 height=48 font-family="family.ui" font-size=16 color="home.ink" border="none" background-color="transparent"
+                    if found.length == 0:
+                      column flex=1 min-height=0:
+                        EmptyState(symbol="symbol:search", title="No chats found", message="Check the spelling or try another name.")
+                    else:
+                      list testId="results" listStyle="none" virtualized=true estimated-item-height=86 flex=1 min-height=0 width="100%":
+                        for c in found key=c.id:
+                          ConversationRow(chat=c, delivery=c.status, stamp=c.time, prefix="result")
+                elif e.name == "settings":
+                  ProfileScreen(
+                    name=myName,
+                    email=myEmail,
+                    photo=myPhoto,
+                    pictures=pictures,
+                    picking=pickingPhoto,
+                    notify=notify,
+                    problem=profileProblem,
+                    togglePicking=togglePicking,
+                    choosePhoto=choosePhoto,
+                    choosePicture=choosePicture,
+                    uploading=uploading,
+                    rename=openName,
+                    setNotify=setNotify,
+                    clearCache=clearCache,
+                    logOut=logOut
+                  )
+                elif e.name == "rename":
+                  NameScreen(draft=nameDraft, edit=editName, save=saveName, leave=goBack)
+                elif e.name == "chat":
+                  for c in chats.filter(x => x.id == e.params.id).slice(0, 1) key=c.id:
+                    ChatScreen(
+                      name=c.name,
+                      photo=c.photo,
+                      online=c.online,
+                      typing=c.typing,
+                      group=c.group,
+                      members=c.members,
+                      offline=offline,
+                      loading=(c.preview != "No messages yet" && !offline),
+                      loadingOlder=loadingOlder,
+                      fresh=fresh,
+                      older=loadOlder(c.id),
+                      typed=typed(c.id),
+                      details=openDetails(c.id),
+                      people=(rosterChat == c.id ? roster : []),
+                      thread=threadOf(c.id, messages, outbox),
+                      deliver=deliver(c.id),
+                      deliverPhoto=deliverPhoto(c.id),
+                      react=react(c.id),
+                      catalog=catalog,
+                      refreshReactions=refreshReactions,
+                      retry=retry,
+                      leave=goBack
+                    )
+                elif e.name == "info":
+                  for c in chats.filter(x => x.id == e.params.id).slice(0, 1) key=c.id:
+                    DetailsScreen(
+                      name=c.name,
+                      photo=c.photo,
+                      group=c.group,
+                      online=c.online,
+                      email=c.email,
+                      count=c.members,
+                      saved=(contacts.filter(p => p.id == c.peer).length > 0),
+                      members=(rosterChat == c.id ? roster : []),
+                      myName=myName,
+                      myPhoto=myPhoto,
+                      message=goBack,
+                      toggleContact=toggleContact(c.peer, c.name, c.email),
+                      openPerson=openPerson,
+                      leave=goBack
+                    )
+                elif e.name == "connect":
+                  ConnectScreen(phase=linkPhase, myPhoto=myPhoto, found=linkPeer, nearby=around, sensor=motion.ready, felt=feltTap, problem=linkProblem, pick=pickPeer, offer=offerLink, accept=acceptLink, reject=rejectLink, hello=sayHello, leave=goBack)
+                elif e.name == "compose":
+                  NewChatScreen(contacts=people, pick=openPerson, add=addTyped, problem=startProblem, busy=pending(opened), leave=goBack)
+                elif e.name == "contact":
+                  NewContactScreen(contacts=contacts.slice(0, 128), startEmail=draftEmail, problem=startProblem, busy=pending(savedContact), save=saveContact, leave=goBack)
+                elif e.name == "community":
+                  NewCommunityScreen(contacts=contacts.slice(0, 128), problem=startProblem, busy=pending(opened), create=createCommunity, leave=goBack)
+                elif e.name == "storyNew":
+                  AddStoryScreen(pictures=pictures, publish=shareStory, leave=goBack)
+                elif e.name == "storyView":
+                  for st in stories.filter(x => x.id == e.params.id).slice(0, 1) key=st.id:
+                    StoryViewScreen(story=st, reply=openCompose, leave=goBack)
+                elif e.name == "storyMine":
+                  StoryScreen(photo=storyImage, caption=storyCaption, remove=deleteStory, leave=goBack)
+      if signedIn && (top(nav).name == "chats" || top(nav).name == "settings"):
+        BottomBar(current=nav.tab, menuOpen=menuOpen, goHome=goHome, goProfile=goProfile, openMenu=openMenu)
+
+      // `popover="manual"` keeps Android from drawing this as a bottom sheet. Android places it below the status bar.
+      dialog id="chatmenu" popover="manual" class=Soft aria-label="Chat options" closedby="any" close=closeOptions position="absolute" inset=0 margin=0 padding=0 width="100%" height="calc(100% - env(safe-area-inset-top))" max-width="100%" max-height="100%" border="none" background-color="home.veil":
+        view position="relative" width="100%" height="100%" display="flex" align-items="center" justify-content="center":
+          button press=dismissOptions testId="options-outside" aria-label="Close options" appearance="none" position="absolute" left=0 top=0 width="100%" height="100%" padding=0 border="none" background-color="transparent"
+          if optionsOpen:
+            column testId="options" position="relative" width=272 box-sizing="border-box" padding="8px 0" border-radius=24 background-color="home.raised"
+              animation="popIn 200ms ease-out"
+              opacity=(optionsClosing ? 0 : 1)
+              scale=(optionsClosing ? 0.94 : 1)
+              transition="opacity 150ms ease-in, scale 150ms ease-in"
+              button class=Press press=toggleUnread testId="toggle-unread" appearance="none" width="100%" box-sizing="border-box" height=52 padding="0 16px" border="none" background-color="transparent" display="flex" align-items="center" justify-content="center":
+                text (onlyUnread ? "Show all chats" : "Show unread only") font-size=16 font-weight=500 color="home.ink"
+
+      dialog id="cache-note" role="alertdialog" aria-label="Clear saved chats?":
+        text "They load again from the server. Unsent messages are kept."
+        button "Clear" press=clearSaved commandfor="cache-note" command="close" testId="confirm-clear"
+        button "Cancel" commandfor="cache-note" command="close"
+      dialog id="logout-confirm" role="alertdialog" aria-label="Log out?":
+        text "You will need to sign in again."
+        button "Log out" press=confirmLogOut commandfor="logout-confirm" command="close" testId="confirm-logout"
+        button "Cancel" commandfor="logout-confirm" command="close"
+
+      // Android places this dialog below the status bar: a full-height one would lose its bottom edge.
+      dialog id="newmenu" popover="manual" class=Backdrop aria-label="Start something new" closedby="any" close=closeMenu position="absolute" inset=0 margin=0 padding=0 width="100%" height="calc(100% - env(safe-area-inset-top))" max-width="100%" max-height="100%" border="none" background-color="home.veil":
+        view position="relative" width="100%" height="100%":
+          // A press outside the menu closes it.
+          button press=dismissMenu testId="menu-outside" aria-label="Close menu" appearance="none" position="absolute" left=0 top=0 width="100%" height="100%" padding=0 border="none" background-color="transparent"
+          if menuOpen:
+            column testId="menu" position="absolute" left=24 right=24 bottom="calc(72px + env(safe-area-inset-bottom))" box-sizing="border-box" padding="14px 28px" border-radius=28 background-color="home.raised" box-shadow="0 10px 32px #00000014"
+              animation="menuIn 250ms ease-out"
+              opacity=(menuClosing ? 0 : 1)
+              translate=(menuClosing ? "0px 16px" : "0px 0px")
+              scale=(menuClosing ? 0.97 : 1)
+              transition="opacity 190ms ease-in, translate 190ms ease-in, scale 190ms ease-in"
+              MenuItem(d="M8.5 16.5a5 5 0 0 1 7 0M5 13a10 10 0 0 1 14 0M2 9.5a15 15 0 0 1 20 0M12 20h.01", title="Connect Nearby", note="Tap your phones together to add someone", key="menu-connect", choose=openConnect)
+              MenuItem(d="M7.9 20A9 9 0 1 0 4 16.1L2 22z", title="New Chat", note="Send a message to your contact", key="menu-new-chat", choose=startChat)
+              MenuItem(d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H19a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H6.5a1 1 0 0 1 0-5H20M9 13a3 3 0 0 1 6 0M10 7.5a2 2 0 1 0 4 0a2 2 0 1 0 -4 0", title="New Contact", note="Save someone by their email", key="menu-new-contact", choose=openContact)
+              MenuItem(d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M5 7a4 4 0 1 0 8 0a4 4 0 1 0 -8 0M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75", title="New Community", note="Start a group chat with your contacts", key="menu-new-community", choose=openCommunity)
+          button class=Press press=dismissMenu testId="cancel" appearance="none" position="absolute" left="calc(50% - 88px)" bottom="calc(14px + env(safe-area-inset-bottom))" width=176 height=44 padding=0 border="none" border-radius=22 background-color="home.button" display="flex" align-items="center" justify-content="center":
+            text "Cancel" font-size=17 font-weight=500 color="home.buttonInk"
+
+      if !signedIn:
+        column position="absolute" inset=0 box-sizing="border-box" padding-top="env(safe-area-inset-top)" background-color="home.page":
+          AuthScreen(signup=signup, busy=pending(session), error=(failed(session) ? "Please try again." : authError), submit=submitAuth, switchMode=switchMode)

@@ -1,0 +1,533 @@
+answer fetch "http://192.168.1.2:8787/v1/auth/login" method POST with 200 {"token":"fixture","user":{"id":"me","email":"alex@example.com","name":"Alex Morgan"}}
+answer fetch "http://192.168.1.2:8787/v1/auth/logout" method POST with 204
+answer fetch "http://192.168.1.2:8787/v1/ws-ticket" method POST with 200 {"ticket":"fixture"}
+answer fetch "events" with 200 true
+answer fetch "http://192.168.1.2:8787/v1/conversations" method GET with 200 {"conversations":[{"id":"c1","kind":"direct","title":"Ravi Menon","avatar_key":null,"peer_id":"p-c1","last_sequence":1,"last_message":{"id":"m1","conversation_id":"c1","sender_id":"ravi","sender_name":"Ravi Menon","client_id":"m1","sequence":1,"text":"Are we still on for lunch?","sent_at":1798515858274,"status":"sent"},"delivered":1,"last_read":0,"member_count":2,"unread_count":1,"peer_email":"ravi@example.com","online":false},{"id":"c2","kind":"direct","title":"Noor Khan","avatar_key":null,"peer_id":"p-c2","last_sequence":0,"last_message":null,"delivered":0,"last_read":0,"member_count":2,"unread_count":0,"peer_email":"noor@example.com","online":false}]}
+answer fetch "http://192.168.1.2:8787/v1/conversations/c1/messages" method GET with 200 {"messages":[{"id":"m1","conversation_id":"c1","sender_id":"ravi","sender_name":"Ravi Menon","client_id":"m1","sequence":1,"text":"Are we still on for lunch?","sent_at":1798515858274,"status":"sent"}],"next_cursor":null}
+answer fetch "http://192.168.1.2:8787/v1/contacts" method GET with 200 {"contacts":[]}
+answer fetch "http://192.168.1.2:8787/v1/stories" method GET with 200 {"stories":[]}
+answer fetch "http://192.168.1.2:8787/v1/me/story" method GET with 404 {"error":"not_found"}
+answer fetch "http://192.168.1.2:8787/v1/reactions" method GET with 200 {"reactions":[{"emoji":"❤️","offered":true,"url":"/v1/reactions/heart.png?v=1"},{"emoji":"party","offered":true,"url":"/v1/reactions/party.png?v=1"}]}
+answer fetch "http://192.168.1.2:8787/v1/conversations/c1/read" method POST with 200 {"delivered":1,"last_read":1}
+answer fetch "http://192.168.1.2:8787/v1/conversations/c1/delivered" method POST with 200 {"delivered":1,"last_read":0}
+
+test "the chat list comes from the server":
+  answer events "live" with [at 0 {"kind":"presence","conversation_id":"c1","user_id":"ravi","online":true}]
+  clock settle
+  type "auth-email" "alex@example.com"
+  type "auth-password" "fixture-password"
+  tap "submit"
+  clock +100
+  expect text "preview-c1" == "Are we still on for lunch?"
+  expect text "preview-c2" == "No messages yet"
+  expect fetch "http://192.168.1.2:8787/v1/conversations/c1/delivered" times == 0
+
+test "opening a chat loads it and marks it read":
+  answer events "live" with [at 0 {"kind":"presence","conversation_id":"c1","user_id":"ravi","online":true}]
+  clock settle
+  type "auth-email" "alex@example.com"
+  type "auth-password" "fixture-password"
+  tap "submit"
+  clock +100
+  tap "chat-c1"
+  clock +100
+  expect text "title" == "Ravi Menon"
+  expect text "body-m1" == "Are we still on for lunch?"
+  expect fetch "http://192.168.1.2:8787/v1/conversations/c1/read" times == 1
+
+test "a message arrives while the chat is open":
+  answer events "live" with [at 0 {"kind":"presence","conversation_id":"c1","user_id":"ravi","online":true}, at 2000 {"kind":"message.created","conversation_id":"c1","user_id":"ravi","online":true,"message":{"id":"m2","conversation_id":"c1","sender_id":"ravi","sender_name":"Ravi Menon","client_id":"m2","sequence":2,"text":"I am outside now","sent_at":1798515858274,"status":"sent"}}]
+  clock settle
+  type "auth-email" "alex@example.com"
+  type "auth-password" "fixture-password"
+  tap "submit"
+  clock +100
+  tap "chat-c1"
+  clock +100
+  expect tree missing "body-m2"
+  answer fetch "http://192.168.1.2:8787/v1/conversations" method GET with 200 {"conversations":[{"id":"c1","kind":"direct","title":"Ravi Menon","avatar_key":null,"peer_id":"p-c1","last_sequence":2,"last_message":{"id":"m2","conversation_id":"c1","sender_id":"ravi","sender_name":"Ravi Menon","client_id":"m2","sequence":2,"text":"I am outside now","sent_at":1798515858274,"status":"sent"},"delivered":2,"last_read":1,"member_count":2,"unread_count":1,"peer_email":"ravi@example.com","online":false},{"id":"c2","kind":"direct","title":"Noor Khan","avatar_key":null,"peer_id":"p-c2","last_sequence":0,"last_message":null,"delivered":0,"last_read":0,"member_count":2,"unread_count":0,"peer_email":"noor@example.com","online":false}]}
+  answer fetch "http://192.168.1.2:8787/v1/conversations/c1/messages" method GET with 200 {"messages":[{"id":"m1","conversation_id":"c1","sender_id":"ravi","sender_name":"Ravi Menon","client_id":"m1","sequence":1,"text":"Are we still on for lunch?","sent_at":1798515858274,"status":"sent"},{"id":"m2","conversation_id":"c1","sender_id":"ravi","sender_name":"Ravi Menon","client_id":"m2","sequence":2,"text":"I am outside now","sent_at":1798515858274,"status":"sent"}],"next_cursor":null}
+  clock +3000
+  clock +100
+  expect text "body-m2" == "I am outside now"
+
+test "a sent message shows at once and in the list":
+  answer events "live" with [at 0 {"kind":"presence","conversation_id":"c1","user_id":"ravi","online":true}]
+  clock settle
+  type "auth-email" "alex@example.com"
+  type "auth-password" "fixture-password"
+  tap "submit"
+  clock +100
+  tap "chat-c1"
+  clock +100
+  answer fetch "http://192.168.1.2:8787/v1/conversations/c1/messages" method POST with 200 {"id":"m2","conversation_id":"c1","sender_id":"me","sender_name":"Alex Morgan","client_id":"m2","sequence":2,"text":"On my way","sent_at":1798515858274,"status":"sent"}
+  answer fetch "http://192.168.1.2:8787/v1/conversations" method GET with 200 {"conversations":[{"id":"c1","kind":"direct","title":"Ravi Menon","avatar_key":null,"peer_id":"p-c1","last_sequence":2,"last_message":{"id":"m2","conversation_id":"c1","sender_id":"me","sender_name":"Alex Morgan","client_id":"m2","sequence":2,"text":"On my way","sent_at":1798515858274,"status":"sent"},"delivered":2,"last_read":2,"member_count":2,"unread_count":0,"peer_email":"ravi@example.com","online":false},{"id":"c2","kind":"direct","title":"Noor Khan","avatar_key":null,"peer_id":"p-c2","last_sequence":0,"last_message":null,"delivered":0,"last_read":0,"member_count":2,"unread_count":0,"peer_email":"noor@example.com","online":false}]}
+  type "composer" "On my way"
+  tap "send"
+  clock +100
+  expect fetch "http://192.168.1.2:8787/v1/conversations/c1/messages" method POST times == 1
+  tap "back"
+  clock settle
+  expect text "preview-c1" == "On my way"
+
+test "an unknown email says so":
+  answer events "live" with [at 0 {"kind":"presence","conversation_id":"c1","user_id":"ravi","online":true}]
+  clock settle
+  type "auth-email" "alex@example.com"
+  type "auth-password" "fixture-password"
+  tap "submit"
+  clock +100
+  answer fetch "http://192.168.1.2:8787/v1/conversations/direct" method POST with 404 {"error":"unknown_email","message":"No account uses that email."}
+  tap "new-chat"
+  clock settle
+  tap "menu-new-chat"
+  clock +100
+  type "who" "nobody@example.com"
+  tap "add-typed"
+  clock +100
+  expect text "error" == "No account uses that email."
+
+test "a friend's email opens a chat":
+  answer events "live" with [at 0 {"kind":"presence","conversation_id":"c1","user_id":"ravi","online":true}]
+  clock settle
+  type "auth-email" "alex@example.com"
+  type "auth-password" "fixture-password"
+  tap "submit"
+  clock +100
+  answer fetch "http://192.168.1.2:8787/v1/conversations/direct" method POST with 200 {"id":"c3","kind":"direct","title":"Mina Das","avatar_key":null,"peer_id":"p-c3","last_sequence":0,"last_message":null,"delivered":0,"last_read":0,"member_count":2,"unread_count":0,"peer_email":"mina@example.com","online":false}
+  answer fetch "http://192.168.1.2:8787/v1/conversations" method GET with 200 {"conversations":[{"id":"c3","kind":"direct","title":"Mina Das","avatar_key":null,"peer_id":"p-c3","last_sequence":0,"last_message":null,"delivered":0,"last_read":0,"member_count":2,"unread_count":0,"peer_email":"mina@example.com","online":false},{"id":"c1","kind":"direct","title":"Ravi Menon","avatar_key":null,"peer_id":"p-c1","last_sequence":1,"last_message":{"id":"m1","conversation_id":"c1","sender_id":"ravi","sender_name":"Ravi Menon","client_id":"m1","sequence":1,"text":"Are we still on for lunch?","sent_at":1798515858274,"status":"sent"},"delivered":1,"last_read":0,"member_count":2,"unread_count":1,"peer_email":"ravi@example.com","online":false},{"id":"c2","kind":"direct","title":"Noor Khan","avatar_key":null,"peer_id":"p-c2","last_sequence":0,"last_message":null,"delivered":0,"last_read":0,"member_count":2,"unread_count":0,"peer_email":"noor@example.com","online":false}]}
+  tap "new-chat"
+  clock settle
+  tap "menu-new-chat"
+  clock +100
+  type "who" "mina@example.com"
+  tap "add-typed"
+  clock +100
+  expect text "title" == "Mina Das"
+
+test "search and the unread filter work on server chats":
+  answer events "live" with [at 0 {"kind":"presence","conversation_id":"c1","user_id":"ravi","online":true}]
+  clock settle
+  type "auth-email" "alex@example.com"
+  type "auth-password" "fixture-password"
+  tap "submit"
+  clock +100
+  tap "search-open"
+  clock settle
+  type "search" "noor"
+  expect tree has "result-c2"
+  expect tree missing "result-c1"
+  tap "back"
+  clock settle
+  tap "more"
+  clock settle
+  tap "toggle-unread"
+  clock +500
+  expect text "section" == "Unread"
+  expect tree has "chat-c1"
+  expect tree missing "chat-c2"
+
+test "logging out clears the chats":
+  answer events "live" with [at 0 {"kind":"presence","conversation_id":"c1","user_id":"ravi","online":true}]
+  clock settle
+  type "auth-email" "alex@example.com"
+  type "auth-password" "fixture-password"
+  tap "submit"
+  clock +100
+  tap "tab-settings"
+  clock settle
+  tap "log-out"
+  clock settle
+  tap "confirm-logout"
+  clock +100
+  expect tree has "auth-email"
+  expect tree missing "chat-c1"
+
+test "a message that fails to send can be retried":
+  answer events "live" with [at 0 {"kind":"presence","conversation_id":"c1","user_id":"ravi","online":true}]
+  clock settle
+  type "auth-email" "alex@example.com"
+  type "auth-password" "fixture-password"
+  tap "submit"
+  clock +100
+  tap "chat-c1"
+  clock +100
+  fail fetch "http://192.168.1.2:8787/v1/conversations/c1/messages" times 1
+  type "composer" "Lost"
+  tap "send"
+  clock +100
+  expect tree has "retry-201-0"
+  expect text "body-201-0" == "Lost"
+  answer fetch "http://192.168.1.2:8787/v1/conversations/c1/messages" method POST with 200 {"id":"m2","conversation_id":"c1","sender_id":"me","sender_name":"Alex Morgan","client_id":"201-0","sequence":2,"text":"Lost","sent_at":1798515858274,"status":"sent"}
+  answer fetch "http://192.168.1.2:8787/v1/conversations/c1/messages" method GET with 200 {"messages":[{"id":"m1","conversation_id":"c1","sender_id":"ravi","sender_name":"Ravi Menon","client_id":"m1","sequence":1,"text":"Are we still on for lunch?","sent_at":1798515858274,"status":"sent"},{"id":"m2","conversation_id":"c1","sender_id":"me","sender_name":"Alex Morgan","client_id":"201-0","sequence":2,"text":"Lost","sent_at":1798515858274,"status":"sent"}],"next_cursor":null}
+  tap "retry-201-0"
+  clock +100
+  expect tree missing "retry-201-0"
+  expect text "body-201-0" == "Lost"
+
+test "a contact shows their email and can be removed":
+  answer events "live" with [at 0 {"kind":"presence","conversation_id":"c1","user_id":"ravi","online":true}]
+  answer fetch "http://192.168.1.2:8787/v1/contacts" method GET with 200 {"contacts":[{"id":"p-c1","name":"Ravi Menon","email":"ravi@example.com","avatar_key":"oggy"}]}
+  clock settle
+  type "auth-email" "alex@example.com"
+  type "auth-password" "fixture-password"
+  tap "submit"
+  clock +100
+  tap "chat-c1"
+  clock +100
+  tap "open-info"
+  clock settle
+  expect text "detail-line" == "ravi@example.com"
+  answer fetch "http://192.168.1.2:8787/v1/contacts/p-c1" method DELETE with 204
+  answer fetch "http://192.168.1.2:8787/v1/contacts" method GET with 200 {"contacts":[]}
+  tap "toggle-contact"
+  clock +100
+  expect fetch "http://192.168.1.2:8787/v1/contacts/p-c1" method DELETE times == 1
+
+test "a new contact is saved and their chat opens":
+  answer events "live" with [at 0 {"kind":"presence","conversation_id":"c1","user_id":"ravi","online":true}]
+  clock settle
+  type "auth-email" "alex@example.com"
+  type "auth-password" "fixture-password"
+  tap "submit"
+  clock +100
+  answer fetch "http://192.168.1.2:8787/v1/contacts" method POST with 200 {"id":"p-c1","name":"Ravi Menon","email":"ravi@example.com","avatar_key":"oggy"}
+  answer fetch "http://192.168.1.2:8787/v1/conversations/direct" method POST with 200 {"id":"c3","kind":"direct","title":"Mina Das","avatar_key":null,"peer_id":"p-c3","last_sequence":0,"last_message":null,"delivered":0,"last_read":0,"member_count":2,"unread_count":0,"peer_email":"mina@example.com","online":false}
+  answer fetch "http://192.168.1.2:8787/v1/conversations" method GET with 200 {"conversations":[{"id":"c3","kind":"direct","title":"Mina Das","avatar_key":null,"peer_id":"p-c3","last_sequence":0,"last_message":null,"delivered":0,"last_read":0,"member_count":2,"unread_count":0,"peer_email":"mina@example.com","online":false},{"id":"c1","kind":"direct","title":"Ravi Menon","avatar_key":null,"peer_id":"p-c1","last_sequence":1,"last_message":{"id":"m1","conversation_id":"c1","sender_id":"ravi","sender_name":"Ravi Menon","client_id":"m1","sequence":1,"text":"Are we still on for lunch?","sent_at":1798515858274,"status":"sent"},"delivered":1,"last_read":0,"member_count":2,"unread_count":1,"peer_email":"ravi@example.com","online":false},{"id":"c2","kind":"direct","title":"Noor Khan","avatar_key":null,"peer_id":"p-c2","last_sequence":0,"last_message":null,"delivered":0,"last_read":0,"member_count":2,"unread_count":0,"peer_email":"noor@example.com","online":false}]}
+  tap "new-chat"
+  clock settle
+  tap "menu-new-contact"
+  clock +100
+  type "contact-name" "Mina"
+  type "contact-email" "Mina@Example.com"
+  tap "save-contact"
+  clock +200
+  expect fetch "http://192.168.1.2:8787/v1/contacts" method POST times == 1
+  expect fetch "http://192.168.1.2:8787/v1/conversations/direct" method POST times == 1
+  expect text "title" == "Mina Das"
+
+test "a community is created from contacts":
+  answer events "live" with [at 0 {"kind":"presence","conversation_id":"c1","user_id":"ravi","online":true}]
+  answer fetch "http://192.168.1.2:8787/v1/contacts" method GET with 200 {"contacts":[{"id":"p-c1","name":"Ravi Menon","email":"ravi@example.com","avatar_key":"oggy"}]}
+  clock settle
+  type "auth-email" "alex@example.com"
+  type "auth-password" "fixture-password"
+  tap "submit"
+  clock +100
+  answer fetch "http://192.168.1.2:8787/v1/conversations/group" method POST with 200 {"id":"g1","kind":"group","title":"Weekend","avatar_key":null,"peer_id":null,"last_sequence":0,"last_message":null,"delivered":0,"last_read":0,"member_count":3,"unread_count":0,"peer_email":null,"online":false}
+  answer fetch "http://192.168.1.2:8787/v1/conversations" method GET with 200 {"conversations":[{"id":"g1","kind":"group","title":"Weekend","avatar_key":null,"peer_id":null,"last_sequence":0,"last_message":null,"delivered":0,"last_read":0,"member_count":3,"unread_count":0,"peer_email":null,"online":false},{"id":"c1","kind":"direct","title":"Ravi Menon","avatar_key":null,"peer_id":"p-c1","last_sequence":1,"last_message":{"id":"m1","conversation_id":"c1","sender_id":"ravi","sender_name":"Ravi Menon","client_id":"m1","sequence":1,"text":"Are we still on for lunch?","sent_at":1798515858274,"status":"sent"},"delivered":1,"last_read":0,"member_count":2,"unread_count":1,"peer_email":"ravi@example.com","online":false}]}
+  tap "new-chat"
+  clock settle
+  tap "menu-new-community"
+  clock +100
+  type "community-name" "Weekend"
+  tap "member-p-c1"
+  tap "create-community"
+  clock +200
+  expect fetch "http://192.168.1.2:8787/v1/conversations/group" method POST times == 1
+  expect text "title" == "Weekend"
+  expect text "presence" == "3 members"
+  answer fetch "http://192.168.1.2:8787/v1/conversations/g1/members" method GET with 200 {"members":[{"id":"p-c1","name":"Ravi Menon","email":"ravi@example.com","avatar_key":"oggy"},{"id":"me","name":"Alex Morgan","email":"alex@example.com","avatar_key":null}]}
+  tap "open-info"
+  clock +100
+  expect tree has "person-p-c1"
+  expect tree missing "person-me"
+
+test "a friend's story opens":
+  answer events "live" with [at 0 {"kind":"presence","conversation_id":"c1","user_id":"ravi","online":true}]
+  answer fetch "http://192.168.1.2:8787/v1/stories" method GET with 200 {"stories":[{"owner_id":"p-c1","name":"Ravi Menon","avatar_key":"oggy","kind":"text","picture_key":null,"text":"At the beach","tone":2,"created_at":1798515858274,"expires_at":1798515859274}]}
+  clock settle
+  type "auth-email" "alex@example.com"
+  type "auth-password" "fixture-password"
+  tap "submit"
+  clock +100
+  tap "story-p-c1"
+  clock +100
+  expect text "story-text" == "At the beach"
+
+test "sharing a story publishes it":
+  answer events "live" with [at 0 {"kind":"presence","conversation_id":"c1","user_id":"ravi","online":true}]
+  clock settle
+  type "auth-email" "alex@example.com"
+  type "auth-password" "fixture-password"
+  tap "submit"
+  clock +100
+  answer fetch "http://192.168.1.2:8787/v1/me/story" method PUT with 200 {}
+  answer fetch "http://192.168.1.2:8787/v1/me/story" method GET with 200 {"owner_id":"me","name":"Ravi Menon","avatar_key":"oggy","kind":"picture","picture_key":"oggy","text":null,"tone":null,"created_at":1798515858274,"expires_at":1798515859274}
+  tap "add-story"
+  clock settle
+  tap "story-pick-assets/avatars/oggy.jpg"
+  tap "share-story"
+  clock +200
+  expect fetch "http://192.168.1.2:8787/v1/me/story" method PUT times == 1
+  expect tree has "my-story"
+
+test "a new display name is saved":
+  answer events "live" with [at 0 {"kind":"presence","conversation_id":"c1","user_id":"ravi","online":true}]
+  clock settle
+  type "auth-email" "alex@example.com"
+  type "auth-password" "fixture-password"
+  tap "submit"
+  clock +100
+  answer fetch "http://192.168.1.2:8787/v1/me" method PATCH with 200 {"id":"me","email":"alex@example.com","name":"Sam","avatar_key":"oggy","notifications_enabled":true}
+  tap "tab-settings"
+  clock settle
+  tap "edit-name"
+  clock settle
+  type "name-field" "Sam"
+  tap "save-name"
+  clock +200
+  expect request PATCH "http://192.168.1.2:8787/v1/me" {"name":"Sam"}
+  expect text "my-name" == "Sam"
+
+test "typing shows, then clears by itself":
+  answer events "live" with [at 0 {"kind":"presence","conversation_id":"c1","user_id":"ravi","online":true}, at 2000 {"kind":"typing","conversation_id":"c1","user_id":"ravi","online":true,"typing":true,"ttl_ms":5000}]
+  clock settle
+  type "auth-email" "alex@example.com"
+  type "auth-password" "fixture-password"
+  tap "submit"
+  clock +100
+  clock +2100
+  expect text "preview-c1" == "typing…"
+  clock +5100
+  expect text "preview-c1" == "Are we still on for lunch?"
+
+test "writing tells the other person":
+  answer events "live" with [at 0 {"kind":"presence","conversation_id":"c1","user_id":"ravi","online":true}]
+  clock settle
+  type "auth-email" "alex@example.com"
+  type "auth-password" "fixture-password"
+  tap "submit"
+  clock +100
+  tap "chat-c1"
+  clock +100
+  type "composer" "He"
+  clock +100
+  expect fetch "events" times == 2
+  clock +4100
+  expect fetch "events" times == 3
+
+test "chats and an unsent message survive a restart without the server":
+  answer events "live" with [at 0 {"kind":"presence","conversation_id":"c1","user_id":"ravi","online":true}]
+  clock settle
+  type "auth-email" "alex@example.com"
+  type "auth-password" "fixture-password"
+  tap "submit"
+  clock +100
+  tap "chat-c1"
+  clock +100
+  fail fetch "http://192.168.1.2:8787/v1/conversations/c1/messages" times 1
+  type "composer" "Keep me"
+  tap "send"
+  clock +100
+  fail fetch "http://192.168.1.2:8787/v1/me"
+  fail fetch "http://192.168.1.2:8787/v1/conversations"
+  reload
+  clock +500
+  expect tree missing "auth-email"
+  expect tree has "chat-c1"
+  tap "chat-c1"
+  clock +100
+  expect text "body-201-0" == "Keep me"
+  expect tree has "retry-201-0"
+
+test "tagging a member of a community":
+  answer events "live" with [at 0 {"kind":"presence","conversation_id":"c1","user_id":"ravi","online":true}]
+  answer fetch "http://192.168.1.2:8787/v1/conversations" method GET with 200 {"conversations":[{"id":"g1","kind":"group","title":"Weekend","avatar_key":null,"peer_id":null,"last_sequence":1,"last_message":{"id":"m9","conversation_id":"g1","sender_id":"ravi","sender_name":"Ravi Menon","client_id":"m9","sequence":1,"text":"Lunch @Alex Morgan?","sent_at":1798515858274,"status":"sent"},"delivered":1,"last_read":0,"member_count":3,"unread_count":1,"peer_email":null,"online":false},{"id":"c1","kind":"direct","title":"Ravi Menon","avatar_key":null,"peer_id":"p-c1","last_sequence":1,"last_message":{"id":"m1","conversation_id":"c1","sender_id":"ravi","sender_name":"Ravi Menon","client_id":"m1","sequence":1,"text":"Are we still on for lunch?","sent_at":1798515858274,"status":"sent"},"delivered":1,"last_read":0,"member_count":2,"unread_count":1,"peer_email":"ravi@example.com","online":false}]}
+  answer fetch "http://192.168.1.2:8787/v1/conversations/g1/messages" method GET with 200 {"messages":[{"id":"m9","conversation_id":"g1","sender_id":"ravi","sender_name":"Ravi Menon","client_id":"m9","sequence":1,"text":"Lunch @Alex Morgan?","sent_at":1798515858274,"status":"sent"}],"next_cursor":null}
+  clock settle
+  type "auth-email" "alex@example.com"
+  type "auth-password" "fixture-password"
+  tap "submit"
+  clock +100
+  expect tree has "tagged-g1"
+  answer fetch "http://192.168.1.2:8787/v1/conversations/g1/messages" method GET with 200 {"messages":[{"id":"m9","conversation_id":"g1","sender_id":"ravi","sender_name":"Ravi Menon","client_id":"m9","sequence":1,"text":"Lunch @Alex Morgan?","sent_at":1798515858274,"status":"sent"}],"next_cursor":null}
+  answer fetch "http://192.168.1.2:8787/v1/conversations/g1/members" method GET with 200 {"members":[{"id":"p-c1","name":"Ravi Menon","email":"ravi@example.com","avatar_key":"oggy"},{"id":"me","name":"Alex Morgan","email":"alex@example.com","avatar_key":null}]}
+  answer fetch "http://192.168.1.2:8787/v1/conversations/g1/read" method POST with 200 {"delivered":1,"last_read":1}
+  tap "chat-g1"
+  clock +200
+  expect text "body-m9" == "Lunch @Alex Morgan?"
+  expect tree missing "tag-list"
+  type "composer" "hello @ra"
+  clock +100
+  expect tree has "tag-p-c1"
+  expect tree missing "tag-me"
+  tap "tag-p-c1"
+  clock +100
+  expect text "composer" == "hello @Ravi Menon "
+  expect tree missing "tag-list"
+  type "composer" "mail a@ra"
+  clock +100
+  expect tree missing "tag-list"
+
+test "joining a reaction and taking it back":
+  answer events "live" with [at 0 {"kind":"presence","conversation_id":"c1","user_id":"ravi","online":true}]
+  clock settle
+  type "auth-email" "alex@example.com"
+  type "auth-password" "fixture-password"
+  tap "submit"
+  clock +100
+  answer fetch "http://192.168.1.2:8787/v1/conversations/c1/messages" method GET with 200 {"messages":[{"id":"m1","conversation_id":"c1","sender_id":"ravi","sender_name":"Ravi Menon","client_id":"m1","sequence":1,"text":"Are we still on for lunch?","sent_at":1798515858274,"status":"sent","reactions":[{"user_id":"ravi","emoji":"❤️"}]}],"next_cursor":null}
+  answer fetch "http://192.168.1.2:8787/v1/conversations/c1/messages/m1/reaction" method PUT with 200 {"message_id":"m1","reactions":[{"user_id":"ravi","emoji":"❤️"},{"user_id":"me","emoji":"❤️"}]}
+  answer fetch "http://192.168.1.2:8787/v1/conversations/c1/messages/m1/reaction" method DELETE with 200 {"message_id":"m1","reactions":[{"user_id":"ravi","emoji":"❤️"}]}
+  tap "chat-c1"
+  clock +100
+  expect tree has "pill-m1-❤️"
+  expect tree missing "reaction-total-m1"
+  expect tree missing "react-m1"
+  answer fetch "http://192.168.1.2:8787/v1/conversations/c1/messages" method GET with 200 {"messages":[{"id":"m1","conversation_id":"c1","sender_id":"ravi","sender_name":"Ravi Menon","client_id":"m1","sequence":1,"text":"Are we still on for lunch?","sent_at":1798515858274,"status":"sent","reactions":[{"user_id":"ravi","emoji":"❤️"},{"user_id":"me","emoji":"❤️"}]}],"next_cursor":null}
+  tap "reactions-m1"
+  clock +400
+  expect text "react-body" == "Are we still on for lunch?"
+  tap "emoji-❤️"
+  clock +400
+  expect fetch "http://192.168.1.2:8787/v1/conversations/c1/messages/m1/reaction" method PUT times == 1
+  expect tree missing "react-m1"
+  expect text "reaction-total-m1" == "2"
+  answer fetch "http://192.168.1.2:8787/v1/conversations/c1/messages" method GET with 200 {"messages":[{"id":"m1","conversation_id":"c1","sender_id":"ravi","sender_name":"Ravi Menon","client_id":"m1","sequence":1,"text":"Are we still on for lunch?","sent_at":1798515858274,"status":"sent","reactions":[{"user_id":"ravi","emoji":"❤️"}]}],"next_cursor":null}
+  tap "reactions-m1"
+  clock +400
+  tap "emoji-❤️"
+  clock +400
+  expect fetch "http://192.168.1.2:8787/v1/conversations/c1/messages/m1/reaction" method DELETE times == 1
+  expect tree has "pill-m1-❤️"
+  expect tree missing "reaction-total-m1"
+  tap "reactions-m1"
+  clock +400
+  tap "react-outside"
+  clock +400
+  expect tree missing "react-m1"
+
+test "a picked photo is previewed, then uploaded and sent":
+  answer events "live" with [at 0 {"kind":"presence","conversation_id":"c1","user_id":"ravi","online":true}]
+  clock settle
+  type "auth-email" "alex@example.com"
+  type "auth-password" "fixture-password"
+  tap "submit"
+  clock +100
+  tap "chat-c1"
+  clock +100
+  answer fetch "http://192.168.1.2:8787/v1/media" method POST with 200 {"id":"pic","width":1200,"height":900}
+  answer fetch "http://192.168.1.2:8787/v1/conversations/c1/messages" method POST with 200 {"id":"m2","conversation_id":"c1","sender_id":"me","sender_name":"Ravi Menon","client_id":"m2","sequence":2,"text":"","sent_at":1798515858274,"status":"sent","media":{"id":"pic","width":1200,"height":900}}
+  pick "chat-file" "fixtures/photo.png"
+  clock +400
+  expect tree has "preview"
+  tap "drop-photo"
+  clock +400
+  expect tree missing "preview"
+  expect fetch "http://192.168.1.2:8787/v1/media" method POST times == 0
+  pick "chat-file" "fixtures/photo.png"
+  clock +400
+  tap "send-photo"
+  clock +400
+  expect tree missing "preview"
+  expect fetch "http://192.168.1.2:8787/v1/media" method POST times == 1
+  expect fetch "http://192.168.1.2:8787/v1/conversations/c1/messages" method POST times == 1
+
+test "a received photo shows in the list and opens full screen":
+  answer events "live" with [at 0 {"kind":"presence","conversation_id":"c1","user_id":"ravi","online":true}]
+  answer fetch "http://192.168.1.2:8787/v1/conversations" method GET with 200 {"conversations":[{"id":"c1","kind":"direct","title":"Ravi Menon","avatar_key":null,"peer_id":"p-c1","last_sequence":2,"last_message":{"id":"m2","conversation_id":"c1","sender_id":"ravi","sender_name":"Ravi Menon","client_id":"m2","sequence":2,"text":"","sent_at":1798515858274,"status":"sent","media":{"id":"pic","width":1200,"height":900}},"delivered":2,"last_read":2,"member_count":2,"unread_count":0,"peer_email":"ravi@example.com","online":false},{"id":"c2","kind":"direct","title":"Noor Khan","avatar_key":null,"peer_id":"p-c2","last_sequence":0,"last_message":null,"delivered":0,"last_read":0,"member_count":2,"unread_count":0,"peer_email":"noor@example.com","online":false}]}
+  answer fetch "http://192.168.1.2:8787/v1/conversations/c1/messages" method GET with 200 {"messages":[{"id":"m1","conversation_id":"c1","sender_id":"ravi","sender_name":"Ravi Menon","client_id":"m1","sequence":1,"text":"Are we still on for lunch?","sent_at":1798515858274,"status":"sent"},{"id":"m2","conversation_id":"c1","sender_id":"ravi","sender_name":"Ravi Menon","client_id":"m2","sequence":2,"text":"","sent_at":1798515858274,"status":"sent","media":{"id":"pic","width":1200,"height":900}}],"next_cursor":null}
+  clock settle
+  type "auth-email" "alex@example.com"
+  type "auth-password" "fixture-password"
+  tap "submit"
+  clock +100
+  expect text "preview-c1" == "📷 Photo"
+  tap "chat-c1"
+  clock +100
+  expect tree has "photo-m2"
+  expect tree missing "viewed"
+  tap "photo-m2"
+  clock +400
+  expect tree has "viewed"
+  tap "close-photo"
+  clock +400
+  expect tree missing "viewed"
+
+test "a picture from the gallery becomes the profile photo":
+  answer events "live" with [at 0 {"kind":"presence","conversation_id":"c1","user_id":"ravi","online":true}]
+  clock settle
+  type "auth-email" "alex@example.com"
+  type "auth-password" "fixture-password"
+  tap "submit"
+  clock +100
+  answer fetch "http://192.168.1.2:8787/v1/media" method POST with 200 {"id":"pic","width":1200,"height":900}
+  answer fetch "http://192.168.1.2:8787/v1/me" method PATCH with 200 {"id":"me","email":"alex@example.com","name":"Sam","avatar_key":"m-pic","notifications_enabled":true}
+  tap "tab-settings"
+  clock settle
+  tap "change-photo"
+  clock +100
+  pick "avatar-file" "fixtures/photo.png"
+  clock +400
+  expect fetch "http://192.168.1.2:8787/v1/media" method POST times == 1
+  expect fetch "http://192.168.1.2:8787/v1/me" method PATCH times == 1
+  expect tree missing "uploading"
+
+test "an online person has a dot in the chat list":
+  answer events "live" with [at 0 {"kind":"presence","conversation_id":"c1","user_id":"ravi","online":true}]
+  answer fetch "http://192.168.1.2:8787/v1/conversations" method GET with 200 {"conversations":[{"id":"c1","kind":"direct","title":"Ravi Menon","avatar_key":null,"peer_id":"p-c1","last_sequence":1,"last_message":{"id":"m1","conversation_id":"c1","sender_id":"ravi","sender_name":"Ravi Menon","client_id":"m1","sequence":1,"text":"Are we still on for lunch?","sent_at":1798515858274,"status":"sent"},"delivered":1,"last_read":0,"member_count":2,"unread_count":1,"peer_email":"ravi@example.com","online":true},{"id":"c2","kind":"direct","title":"Noor Khan","avatar_key":null,"peer_id":"p-c2","last_sequence":0,"last_message":null,"delivered":0,"last_read":0,"member_count":2,"unread_count":0,"peer_email":"noor@example.com","online":false}]}
+  clock settle
+  type "auth-email" "alex@example.com"
+  type "auth-password" "fixture-password"
+  tap "submit"
+  clock +100
+  expect tree has "online-chat-c1"
+  expect tree missing "online-chat-c2"
+
+test "an opened chat can be read after a relaunch without the server":
+  answer events "live" with [at 0 {"kind":"presence","conversation_id":"c1","user_id":"ravi","online":true}]
+  clock settle
+  type "auth-email" "alex@example.com"
+  type "auth-password" "fixture-password"
+  tap "submit"
+  clock +100
+  tap "chat-c1"
+  clock +200
+  tap "back"
+  clock settle
+  fail fetch "http://192.168.1.2:8787/v1/me"
+  fail fetch "http://192.168.1.2:8787/v1/conversations"
+  fail fetch "http://192.168.1.2:8787/v1/contacts"
+  reload
+  clock +500
+  tap "chat-c1"
+  clock +500
+  expect text "body-m1" == "Are we still on for lunch?"
+
+test "a chat never opened can be read without the server too":
+  answer events "live" with [at 0 {"kind":"presence","conversation_id":"c1","user_id":"ravi","online":true}]
+  clock settle
+  type "auth-email" "alex@example.com"
+  type "auth-password" "fixture-password"
+  tap "submit"
+  clock +100
+  clock +500
+  fail fetch "http://192.168.1.2:8787/v1/me"
+  fail fetch "http://192.168.1.2:8787/v1/conversations"
+  fail fetch "http://192.168.1.2:8787/v1/contacts"
+  reload
+  clock +500
+  tap "chat-c1"
+  clock +500
+  expect text "body-m1" == "Are we still on for lunch?"
+
+test "a reaction added on the server is offered without a new build":
+  answer events "live" with [at 0 {"kind":"presence","conversation_id":"c1","user_id":"ravi","online":true}]
+  clock settle
+  type "auth-email" "alex@example.com"
+  type "auth-password" "fixture-password"
+  tap "submit"
+  clock +100
+  answer fetch "http://192.168.1.2:8787/v1/conversations/c1/messages" method GET with 200 {"messages":[{"id":"m1","conversation_id":"c1","sender_id":"ravi","sender_name":"Ravi Menon","client_id":"m1","sequence":1,"text":"Are we still on for lunch?","sent_at":1798515858274,"status":"sent","reactions":[{"user_id":"ravi","emoji":"❤️"}]}],"next_cursor":null}
+  answer fetch "http://192.168.1.2:8787/v1/conversations/c1/messages/m1/reaction" method PUT with 200 {"message_id":"m1","reactions":[{"user_id":"ravi","emoji":"❤️"},{"user_id":"me","emoji":"❤️"}]}
+  tap "chat-c1"
+  clock +100
+  tap "reactions-m1"
+  clock +400
+  expect fetch "http://192.168.1.2:8787/v1/reactions" method GET times == 2
+  expect tree has "emoji-party"
+  expect tree missing "emoji-😂"
+  tap "emoji-party"
+  clock +400
+  expect fetch "http://192.168.1.2:8787/v1/conversations/c1/messages/m1/reaction" method PUT times == 1
