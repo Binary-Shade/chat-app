@@ -1,13 +1,15 @@
 // Chater. Everything shown comes from the server.
 use EmptyState from "exact:content"
 use ChatScreen, Message, Reaction from "./chat.contract"
-use Chat, Stories, Loading, LoadError, ConversationRow, BottomBar, MenuItem, Story, Backdrop, Soft, menuIn, popIn from "./home.contract"
+use Chat, Stories, Loading, LoadError, ConversationRow, BottomBar, MenuItem, Story, Backdrop, Soft, menuIn, popIn, Frost from "./home.contract"
 use Icon, Press, validEmail from "./ui.contract"
 use ProfileScreen, NameScreen from "./profile.contract"
 use AuthScreen from "./auth.contract"
-use Contact, NewChatScreen, NewContactScreen, NewCommunityScreen, AddStoryScreen, StoryScreen, StoryViewScreen, DetailsScreen from "./screens.contract"
+use Contact, NewChatScreen, NewContactScreen, NewCommunityScreen, DetailsScreen from "./screens.contract"
+use AddStoryScreen, StoryScreen, StoryViewScreen from "./stories.contract"
 use ConnectScreen, Peer from "./connect.contract"
 use bumps, Bump from "local/bump"
+use PushSubscription, subscribePush from "@exact/notifications"
 
 font "Plus Jakarta Sans" = "assets/fonts/PlusJakartaSans.ttf"
 
@@ -169,7 +171,17 @@ component App:
   state stories: Story[16] = []
   state myStories: Story[1] = []
   derive storyImage = match myStories.at(0) { case some(s) => s.picture != "" ? s.picture : myPhoto, case none => "" }
-  derive storyCaption = match myStories.at(0) { case some(s) => s.text, case none => "" }
+  derive storyPicture = match myStories.at(0) { case some(s) => s.picture, case none => "" }
+  derive storyCaption = match myStories.at(0) { case some(s) => s.caption, case none => "" }
+  derive storyWords = match myStories.at(0) { case some(s) => s.text, case none => "" }
+  state storyProblem = ""
+  // The photo chosen for a new story and not yet shared.
+  // The chat whose options are open, and the step: "menu", "clear" or "delete".
+  state actingOn = ""
+  state actingStep = ""
+  state changeProblem = ""
+  state storyPath = ""
+  state storyKind = ""
   state sent = 0
   state signedIn = false
   state starting = true
@@ -323,6 +335,8 @@ component App:
             typingBeat = typingBeat + 1
           elif typingChat == e.conversation_id:
             typingChat = ""
+        elif e.kind == "story.changed":
+          refreshPeople()
         elif e.kind.startsWith("connect."):
           heard(e.kind, e.user_id, e.name, match e.request_id { case some(id) => id, case none => "" }, e.conversation_id)
         else:
@@ -375,6 +389,10 @@ component App:
   state nameDraft = ""
   state pickingPhoto = false
   state notify = true
+  // Whether this phone has been asked to alert me, and whether that was renewed since it opened.
+  state pushOn = false persist
+  state pushRenewed = false
+  state pushProblem = ""
   state profileProblem = ""
   state pictures: string[5] = ["assets/avatars/luffy.jpg", "assets/avatars/saitama.jpg", "assets/avatars/uzumaki.jpg", "assets/avatars/oggy.jpg", "assets/avatars/baiju.jpg"]
   state menuOpen = false
@@ -450,6 +468,42 @@ component App:
         roster = r.members
       none:
         rosterChat = ""
+  mutation registered as shape PushSubscription then tokenReady
+  mutation pushSaved as shape Done queue then pushKept
+  action enablePush:
+    pushProblem = ""
+    pushRenewed = true
+    send registered = subscribePush()
+  // A token can change and a sign-in does, so it is sent again at each launch.
+  task pushRenew when signedIn && pushOn && notify && !pushRenewed:
+    after(1, renewPush)
+  action renewPush:
+    pushRenewed = true
+    send registered = subscribePush()
+  action tokenReady:
+    match registered:
+      some(r):
+        send pushSaved = savePush(r.token)
+      none:
+        pushProblem = (failure(registered)?.code ?? "") == "PermissionDenied" ? "Notifications are blocked. Allow them in Android Settings." : "Could not turn on notifications. Try again."
+        pushOn = false
+  action pushKept:
+    match pushSaved:
+      some(r):
+        pushOn = r.ok
+        pushProblem = r.ok ? "" : r.error
+      none:
+        pushProblem = "Could not turn on notifications. Try again."
+
+  mutation renamedContact as shape Done queue then contactRenamed
+  action renameContact(peer: string, email: string, name: string):
+    // Shown at once; the next read settles it.
+    chats = chats.map(c => c.peer == peer && !c.group ? c with { name: name, short: name.split(" ").at(0) ?? name } : c)
+    send renamedContact = renameContact(email, name)
+  action contactRenamed:
+    refreshPeople()
+    wanted = wanted + 1
+
   action confirmLogOut:
     if !pending(session):
       send session = account("logout", "", "", "")
@@ -457,6 +511,8 @@ component App:
     connected = false
     nav = select(nav, "chats")
     signedIn = false
+    pushRenewed = false
+    pushProblem = ""
     pickingPhoto = false
     onlyUnread = false
     loadFailed = false
@@ -707,18 +763,41 @@ component App:
     menuOpen = false
     startProblem = ""
     nav = push(nav, "/communities/new")
-  action openAddStory:
-    nav = push(nav, "/story/new")
+  action startStory(files: Picked[]):
+    match files.at(0):
+      some(f):
+        let over = f.size > 15000000
+        storyProblem = over ? "Choose a photo under 15 MB." : ""
+        storyPath = over ? "" : f.path
+        storyKind = over ? "" : f.type
+        if top(nav).name != "storyNew":
+          nav = push(nav, "/story/new")
+      none:
+        storyProblem = storyProblem
   action openStory(id: string):
     nav = push(nav, path("storyView", id))
   task storyPlaying when top(nav).name == "storyView" key=`${top(nav).id}`:
-    after(5000, goBack)
+    after(7000, goBack)
   action openMyStory:
     nav = push(nav, "/story/mine")
   mutation storyChanged as shape Done queue then storyDone
-  action shareStory(picture: string):
-    send storyChanged = publishStory(picture)
-    nav = back(nav)
+  mutation storyShared as shape Done then storySent
+  action shareStory(caption: string):
+    storyProblem = ""
+    send storyShared = publishStory(storyPath, storyKind, caption)
+  action storySent:
+    match storyShared:
+      some(r):
+        if r.ok:
+          refreshPeople()
+          if top(nav).name == "storyNew":
+            // Back past my own story too, when the new one was started there.
+            let under = back(nav)
+            nav = top(under).name == "storyMine" ? back(under) : under
+        else:
+          storyProblem = r.error
+      none:
+        storyProblem = "Could not share your story. Try again."
   action deleteStory:
     myStories = []
     send storyChanged = removeStory()
@@ -836,12 +915,12 @@ component App:
       let tapped = url.slice(6, url.length)
       chats = chats.map(c => c.id == tapped ? c with { unread: 0 } : c)
     nav = go(nav, url)
-  action deliver(chat: string, body: string):
+  action deliver(chat: string, body: string, quoteId: string, quoteName: string, quoteText: string):
     let at = time.epochAtZero + performanceNow()
     let now = clockTime(at, time.utcOffset)
     let id = `${floor(at)}-${sent}`
     let newDay = match threadOf(chat, messages, outbox).at(-1) { case some(last) => last.day != "Today", case none => true }
-    let message = Message(id=id, chat=chat, body=body, mine=true, sender="", time=now, day="Today", newDay=newDay, status="sending")
+    let message = Message(id=id, chat=chat, body=body, mine=true, sender="", time=now, day="Today", newDay=newDay, status="sending", quoteId=quoteId, quoteName=quoteName, quoteText=quoteText)
     outbox = outbox.slice(max(0, outbox.length - 63), outbox.length).concat([message])
     // Sending from further up the history returns to the newest message.
     scrollIntoView("transcript", id, block="end")
@@ -849,20 +928,91 @@ component App:
     fresh = id
     let updated = chats.filter(c => c.id == chat).map(c => c with { preview: body, time: now, status: "sending" })
     chats = updated.concat(chats.filter(c => c.id != chat))
-    send posted = sendMessage(chat, id, body)
-  action deliverPhoto(chat: string, path: string, kind: string):
+    send posted = sendMessage(chat, id, body, quoteId)
+  action deliverPhoto(chat: string, path: string, kind: string, quoteId: string, quoteName: string, quoteText: string):
     let at = time.epochAtZero + performanceNow()
     let now = clockTime(at, time.utcOffset)
     let id = `${floor(at)}-${sent}`
     let newDay = match threadOf(chat, messages, outbox).at(-1) { case some(last) => last.day != "Today", case none => true }
-    let message = Message(id=id, chat=chat, body="", mine=true, sender="", time=now, day="Today", newDay=newDay, status="sending", media=path, tall=220, kind=kind)
+    let message = Message(id=id, chat=chat, body="", mine=true, sender="", time=now, day="Today", newDay=newDay, status="sending", media=path, tall=220, kind=kind, quoteId=quoteId, quoteName=quoteName, quoteText=quoteText)
     outbox = outbox.slice(max(0, outbox.length - 63), outbox.length).concat([message])
     scrollIntoView("transcript", id, block="end")
     sent = sent + 1
     fresh = id
     let updated = chats.filter(c => c.id == chat).map(c => c with { preview: "📷 Photo", time: now, status: "sending" })
     chats = updated.concat(chats.filter(c => c.id != chat))
-    send posted = sendPhoto(chat, id, path, kind)
+    send posted = sendPhoto(chat, id, path, kind, quoteId)
+  mutation altered as shape Done queue then alteredDone
+  action changeMessage(chat: string, message: string, body: string):
+    changeProblem = ""
+    // Shown at once; the next read settles it.
+    let next = messages.map(m => m.server == message ? m with { body: body, edited: true, parts: [] } : m)
+    messages = next
+    saved = keepable(next)
+    send altered = editMessage(chat, message, body)
+  action removeMessage(chat: string, message: string):
+    changeProblem = ""
+    let next = messages.map(m => m.server == message ? m with { body: "", media: "", deleted: true, edited: false, tallies: [], parts: [] } : m)
+    messages = next
+    saved = keepable(next)
+    send altered = deleteMessage(chat, message)
+  action alteredDone:
+    match altered:
+      some(r):
+        changeProblem = r.ok ? "" : r.error
+      none:
+        changeProblem = "Could not save the change."
+    wanted = wanted + 1
+
+  action holdChat(id: string):
+    actingOn = id
+    actingStep = "menu"
+    showModal("chat-actions")
+  action askClear(id: string):
+    actingOn = id
+    actingStep = "clear"
+    showModal("chat-actions")
+  action askErase(id: string):
+    actingOn = id
+    actingStep = "delete"
+    showModal("chat-actions")
+  action chooseClear:
+    actingStep = "clear"
+  action chooseErase:
+    actingStep = "delete"
+  action leaveChatActions:
+    close("chat-actions")
+    actingStep = ""
+  action chatActionsClosed:
+    actingStep = ""
+  mutation forgotten as shape Done queue then forgottenDone
+  action confirmForget:
+    let id = actingOn
+    let remove = actingStep == "delete"
+    close("chat-actions")
+    actingStep = ""
+    let next = messages.filter(m => m.chat != id)
+    messages = next
+    saved = keepable(next)
+    outbox = outbox.filter(m => m.chat != id)
+    if remove:
+      chats = chats.filter(c => c.id != id)
+      // The screens of a deleted chat are left behind.
+      if top(nav).name == "info":
+        nav = back(back(nav))
+      elif top(nav).name == "chat":
+        nav = back(nav)
+    else:
+      chats = chats.map(c => c.id == id ? c with { preview: "No messages yet", time: "", status: "", unread: 0 } : c)
+    send forgotten = forgetChat(id, remove)
+  action forgottenDone:
+    match forgotten:
+      some(r):
+        changeProblem = r.ok ? "" : r.error
+      none:
+        changeProblem = "Could not save the change."
+    wanted = wanted + 1
+
   mutation reacted as shape Done queue then reactDone
   action react(chat: string, message: string, emoji: string):
     send reacted = react(chat, message, emoji)
@@ -893,9 +1043,9 @@ component App:
       some(m):
         outbox = outbox.map(x => x.id == id ? x with { status: "sending" } : x)
         if m.media == "":
-          send posted = sendMessage(m.chat, m.id, m.body)
+          send posted = sendMessage(m.chat, m.id, m.body, m.quoteId)
         else:
-          send posted = sendPhoto(m.chat, m.id, m.media, m.kind)
+          send posted = sendPhoto(m.chat, m.id, m.media, m.kind, m.quoteId)
       none:
         fresh = ""
   action goBack:
@@ -925,7 +1075,9 @@ component App:
                 inset=0
                 box-sizing="border-box"
                 padding-top="env(safe-area-inset-top)"
-                background-color="home.page"
+                // Story screens are black up to the top of the phone.
+                background-color=(e.name == "storyNew" || e.name == "storyMine" || e.name == "storyView" ? "story.page" : "home.page")
+                status-bar-style=(e.name == "storyNew" || e.name == "storyMine" || e.name == "storyView" ? "light-content" : "auto")
                 if e.name == "chats":
                   column width="100%" height="100%" box-sizing="border-box":
                     header display="flex" align-items="center" padding="14px 8px 16px 18px" flex-shrink=0:
@@ -939,12 +1091,17 @@ component App:
                         LoadError(again=reconnect)
                     else:
                       column flex=1 min-height=0 width="100%":
+                        if notify && !pushOn:
+                          row testId="push-offer" align-items="center" gap=10 margin="0 18px 14px 18px" padding="6px 6px 6px 16px" border-radius=14 background-color="home.field" flex-shrink=0:
+                            text (pushProblem != "" ? pushProblem : "Get told about new messages") flex=1 font-size=13 line-height=1.3 color="home.ink"
+                            button class=Press press=enablePush testId="push-on" appearance="none" height=40 padding="0 16px" flex-shrink=0 border="none" border-radius=20 background-color="home.button":
+                              text "Turn on" font-size=13 font-weight=700 color="home.buttonInk"
                         if offline:
                           row testId="offline" role="status" align-items="center" gap=10 margin="0 18px 14px 18px" padding="0 6px 0 16px" min-height=44 border-radius=14 background-color="home.field" flex-shrink=0:
                             text "You're offline. Showing saved chats." flex=1 font-size=13 color="home.ink"
                             button class=Press press=reconnect testId="reconnect" appearance="none" height=44 padding="0 10px" border="none" background-color="transparent":
                               text "Retry" font-size=13 font-weight=700 color="home.ink"
-                        Stories(stories=stories, mine=storyImage, addStory=openAddStory, viewStory=openMyStory, open=openStory)
+                        Stories(stories=stories, mine=storyImage, me=myPhoto, add=startStory, viewStory=openMyStory, open=openStory)
                         row align-items="center" padding="20px 8px 6px 18px" flex-shrink=0:
                           text (onlyUnread ? "Unread" : "Chats") testId="section" role="heading" aria-level=2 flex=1 font-size=21 font-weight=600 color="home.ink"
                           button class=Press press=openOptions testId="more" aria-label="More options" appearance="none" width=44 height=44 padding=0 border="none" background-color="transparent" display="flex" align-items="center" justify-content="center":
@@ -958,7 +1115,7 @@ component App:
                         else:
                           list id=`chats-${e.id}` testId="chats" refresh=reload refreshing=refreshing accent-color="badge.fill" listStyle="none" virtualized=true estimated-item-height=86 flex=1 min-height=0 width="100%" padding-bottom="calc(84px + env(safe-area-inset-bottom))":
                             for c in shown key=c.id:
-                              ConversationRow(chat=c, delivery=c.status, stamp=c.time, tagged=(c.group && c.unread > 0 && c.preview.toLowerCase().includes(`@${myName.toLowerCase()}`)))
+                              ConversationRow(chat=c, delivery=c.status, stamp=c.time, hold=holdChat(c.id), tagged=(c.group && c.unread > 0 && c.preview.toLowerCase().includes(`@${myName.toLowerCase()}`)))
                 elif e.name == "find":
                   column width="100%" height="100%":
                     row align-items="center" gap=4 padding="8px 18px 8px 6px" flex-shrink=0:
@@ -971,7 +1128,7 @@ component App:
                     else:
                       list testId="results" listStyle="none" virtualized=true estimated-item-height=86 flex=1 min-height=0 width="100%":
                         for c in found key=c.id:
-                          ConversationRow(chat=c, delivery=c.status, stamp=c.time, prefix="result")
+                          ConversationRow(chat=c, delivery=c.status, stamp=c.time, hold=holdChat(c.id), prefix="result")
                 elif e.name == "settings":
                   ProfileScreen(
                     name=myName,
@@ -1012,6 +1169,9 @@ component App:
                       thread=threadOf(c.id, messages, outbox),
                       deliver=deliver(c.id),
                       deliverPhoto=deliverPhoto(c.id),
+                      change=changeMessage(c.id),
+                      remove=removeMessage(c.id),
+                      problem=changeProblem,
                       react=react(c.id),
                       catalog=catalog,
                       refreshReactions=refreshReactions,
@@ -1034,7 +1194,10 @@ component App:
                       message=goBack,
                       toggleContact=toggleContact(c.peer, c.name, c.email),
                       openPerson=openPerson,
-                      leave=goBack
+                      clear=askClear(c.id),
+                      erase=askErase(c.id),
+                      leave=goBack,
+                      rename=renameContact(c.peer, c.email)
                     )
                 elif e.name == "connect":
                   ConnectScreen(phase=linkPhase, myPhoto=myPhoto, found=linkPeer, nearby=around, sensor=motion.ready, felt=feltTap, problem=linkProblem, pick=pickPeer, offer=offerLink, accept=acceptLink, reject=rejectLink, hello=sayHello, leave=goBack)
@@ -1045,12 +1208,12 @@ component App:
                 elif e.name == "community":
                   NewCommunityScreen(contacts=contacts.slice(0, 128), problem=startProblem, busy=pending(opened), create=createCommunity, leave=goBack)
                 elif e.name == "storyNew":
-                  AddStoryScreen(pictures=pictures, publish=shareStory, leave=goBack)
+                  AddStoryScreen(path=storyPath, problem=storyProblem, busy=pending(storyShared), pick=startStory, publish=shareStory, leave=goBack)
                 elif e.name == "storyView":
                   for st in stories.filter(x => x.id == e.params.id).slice(0, 1) key=st.id:
-                    StoryViewScreen(story=st, reply=openCompose, leave=goBack)
+                    StoryViewScreen(story=st, reply=openPerson(st.id), leave=goBack)
                 elif e.name == "storyMine":
-                  StoryScreen(photo=storyImage, caption=storyCaption, remove=deleteStory, leave=goBack)
+                  StoryScreen(me=myPhoto, picture=storyPicture, caption=storyCaption, words=storyWords, add=startStory, remove=deleteStory, leave=goBack)
       if signedIn && (top(nav).name == "chats" || top(nav).name == "settings"):
         BottomBar(current=nav.tab, menuOpen=menuOpen, goHome=goHome, goProfile=goProfile, openMenu=openMenu)
 
@@ -1066,6 +1229,27 @@ component App:
               transition="opacity 150ms ease-in, scale 150ms ease-in"
               button class=Press press=toggleUnread testId="toggle-unread" appearance="none" width="100%" box-sizing="border-box" height=52 padding="0 16px" border="none" background-color="transparent" display="flex" align-items="center" justify-content="center":
                 text (onlyUnread ? "Show all chats" : "Show unread only") font-size=16 font-weight=500 color="home.ink"
+
+      // Clearing or deleting a chat, asked twice. Held in the list or chosen in its details.
+      dialog id="chat-actions" popover="manual" class=Frost aria-label="Chat actions" closedby="any" close=chatActionsClosed position="absolute" inset=0 margin=0 padding=0 width="100%" height="calc(100% - env(safe-area-inset-top))" max-width="100%" max-height="100%" border="none" background-color="home.veil":
+        view position="relative" width="100%" height="100%" display="flex" align-items="center" justify-content="center":
+          button press=leaveChatActions testId="chat-actions-outside" aria-label="Close" appearance="none" position="absolute" left=0 top=0 width="100%" height="100%" padding=0 border="none" background-color="transparent"
+          if actingStep != "":
+            column testId="chat-actions-card" position="relative" width=280 box-sizing="border-box" padding="8px 0" border-radius=20 background-color="home.raised" box-shadow="0 10px 30px #00000033" animation="popIn 200ms ease-out":
+              for c in chats.filter(x => x.id == actingOn).slice(0, 1) key=c.id:
+                text c.name padding="10px 20px 6px 20px" font-size=13 font-weight=700 color="home.note" white-space="nowrap" overflow="hidden" text-overflow="ellipsis"
+              if actingStep == "menu":
+                button class=Press press=chooseClear testId="action-clear" appearance="none" height=48 padding="0 20px" border="none" background-color="transparent" display="flex" align-items="center":
+                  text "Clear chat history" font-size=15 font-weight=600 color="home.ink"
+                button class=Press press=chooseErase testId="action-delete" appearance="none" height=48 padding="0 20px" border="none" background-color="transparent" display="flex" align-items="center":
+                  text "Delete chat" font-size=15 font-weight=600 color="text.danger"
+              else:
+                text (actingStep == "clear" ? "Clear all messages? Only you lose them." : "Delete this chat? It returns if a new message arrives.") padding="2px 20px 8px 20px" font-size=15 line-height=1.4 color="home.ink"
+                row justify-content="flex-end" gap=4 padding="0 12px":
+                  button class=Press press=leaveChatActions testId="cancel-forget" appearance="none" height=44 padding="0 14px" border="none" background-color="transparent":
+                    text "Cancel" font-size=15 font-weight=600 color="home.ink"
+                  button class=Press press=confirmForget testId="confirm-forget" appearance="none" height=44 padding="0 14px" border="none" background-color="transparent":
+                    text (actingStep == "clear" ? "Clear" : "Delete") font-size=15 font-weight=700 color="text.danger"
 
       dialog id="cache-note" role="alertdialog" aria-label="Clear saved chats?":
         text "They load again from the server. Unsent messages are kept."

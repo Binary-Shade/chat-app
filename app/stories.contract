@@ -1,0 +1,105 @@
+// The story screens: adding one, seeing my own and watching a contact's. All on black.
+use Story from "./home.contract"
+use Press, Icon from "./ui.contract"
+
+keyframes storyTime:
+  from scale="0 1"
+  to scale="1 1"
+
+component StoryHeader(photo: string, name: string, leave: action()):
+  view:
+    row align-items="center" gap=10 height=52 flex-shrink=0 padding="0 6px 0 16px":
+      if photo != "":
+        image photo alt="" width=32 height=32 border-radius=16 object-fit="cover" flex-shrink=0
+      text name testId="story-name" flex=1 min-width=0 font-size=15 font-weight=600 color="story.ink" white-space="nowrap" overflow="hidden" text-overflow="ellipsis"
+      button id="back" class=Press press=leave testId="back" aria-label="Close" appearance="none" width=44 height=44 flex-shrink=0 padding=0 border="none" background-color="transparent" display="flex" align-items="center" justify-content="center":
+        Icon(d="M18 6L6 18M6 6l12 12", ink="story.ink", size=22, line=1.8)
+
+// The photo chosen for a new story, its caption and the send button.
+component AddStoryScreen(path: string, problem: string, busy: bool, pick: action(Picked[]), publish: action(string), leave: action()):
+  state caption = ""
+  action picked(files: Picked[]):
+    pick(files)
+  action write(v: string):
+    caption = v
+  action submit:
+    if path != "" && !busy:
+      publish(caption)
+
+  view:
+    column width="100%" height="100%" box-sizing="border-box" padding-bottom="env(safe-area-inset-bottom)":
+      StoryHeader(photo="", name="New story", leave=leave)
+      view position="relative" flex=1 min-height=0 width="100%" display="flex" flex-direction="column" align-items="center" justify-content="center" gap=8:
+        if path == "":
+          row width=56 height=56 border-radius=28 background-color="story.glass" align-items="center" justify-content="center":
+            Icon(d="M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM8.5 10a1.5 1.5 0 1 0 0-3a1.5 1.5 0 0 0 0 3zM21 15l-5-5L5 21", ink="story.ink", size=24, line=1.6)
+          text "Choose a photo" margin-top=6 font-size=15 font-weight=600 color="story.ink"
+          text "Your contacts can see it for 24 hours" font-size=13 color="story.dim"
+          // Unseen, over the whole area, so that a tap on it opens the gallery. Not quite 0:
+          // Android gives no taps to a fully transparent element.
+          input id="story-first" testId="story-file" type="file" accept="image/*" change=picked aria-label="Choose a photo" position="absolute" left=0 top=0 width="100%" height="100%" color="transparent" background-color="transparent" border="none" font-size=1 opacity=0.01
+        else:
+          image path alt="Your story photo" testId="story-preview" position="absolute" left=0 top=0 width="100%" height="100%" object-fit="contain"
+          view position="absolute" right=12 top=8 width=76 height=32 border-radius=16 background-color="story.scrim" display="flex" align-items="center" justify-content="center":
+            text "Change" font-size=13 font-weight=600 color="story.ink"
+            input id="story-change" testId="story-change" type="file" accept="image/*" change=picked disabled=busy aria-label="Change photo" position="absolute" left=0 top=0 width=76 height=32 color="transparent" background-color="transparent" border="none" font-size=1 opacity=0.01
+      if problem != "":
+        text problem testId="error" role="alert" padding="8px 16px 0 16px" font-size=13 color="story.danger"
+      row align-items="center" gap=8 padding="10px 12px" flex-shrink=0:
+        input value=caption input=write maxlength=200 placeholder="Add a caption…" aria-label="Caption" testId="caption" flex=1 min-width=0 height=44 box-sizing="border-box" padding="0 18px" border="none" border-radius=22 background-color="story.glass" font-family="family.ui" font-size=15 color="story.ink"
+        button class=Press press=submit disabled=(busy || path == "") testId="share-story" aria-label=(busy ? "Sharing" : "Share story") appearance="none" width=44 height=44 flex-shrink=0 padding=0 border="none" border-radius=22 background-color="story.ink" display="flex" align-items="center" justify-content="center" opacity=(busy || path == "" ? 0.35 : 1):
+          Icon(d="M12 19V5M5 12l7-7 7 7", ink="story.page", size=20, line=2.2)
+
+component StoryScreen(me: string, picture: string, caption: string, words: string, add: action(Picked[]), remove: action(), leave: action()):
+  // Deleting is asked twice.
+  state asking = false
+  action picked(files: Picked[]):
+    add(files)
+  action ask:
+    asking = true
+  action keep:
+    asking = false
+
+  view:
+    column width="100%" height="100%" box-sizing="border-box" padding-bottom="env(safe-area-inset-bottom)":
+      StoryHeader(photo=me, name="Your story", leave=leave)
+      column flex=1 min-height=0 width="100%" align-items="center" justify-content="center":
+        if picture != "":
+          image picture alt="Your story" testId="story-picture" width="100%" flex=1 min-height=0 object-fit="contain"
+        else:
+          text words testId="story-words" padding="0 24px" text-align="center" font-size=24 font-weight=600 color="story.ink"
+      if caption != "":
+        text caption testId="story-caption" flex-shrink=0 padding="12px 20px 0 20px" text-align="center" font-size=15 line-height=1.4 color="story.ink"
+      row justify-content="center" align-items="center" gap=10 padding="12px 16px" flex-shrink=0:
+        if asking:
+          text "Delete this story?" font-size=14 color="story.dim" margin-right=2
+          button class=Press press=remove testId="confirm-delete" appearance="none" height=40 padding="0 18px" border="none" border-radius=20 background-color="story.glass":
+            text "Delete" font-size=14 font-weight=600 color="story.danger"
+          button class=Press press=keep testId="keep-story" appearance="none" height=40 padding="0 18px" border="none" border-radius=20 background-color="story.glass":
+            text "Keep" font-size=14 font-weight=600 color="story.ink"
+        else:
+          button class=Press press=ask testId="delete-story" appearance="none" height=40 padding="0 16px" border="none" border-radius=20 background-color="story.glass" display="flex" align-items="center" gap=8:
+            Icon(d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6", ink="story.ink", size=16, line=1.8)
+            text "Delete" font-size=14 font-weight=600 color="story.ink"
+          view position="relative" height=40 padding="0 16px" border-radius=20 background-color="story.glass" display="flex" align-items="center" gap=8:
+            Icon(d="M12 5v14M5 12h14", ink="story.ink", size=16, line=2)
+            text "New story" font-size=14 font-weight=600 color="story.ink"
+            input id="story-again" testId="story-again" type="file" accept="image/*" change=picked aria-label="New story" position="absolute" left=0 top=0 width="100%" height="100%" border-radius=20 color="transparent" background-color="transparent" border="none" font-size=1 opacity=0.01
+
+// Someone else's story. The app closes it when the bar is full.
+component StoryViewScreen(story: Story, reply: action(), leave: action()):
+  view:
+    column width="100%" height="100%" box-sizing="border-box" padding-bottom="env(safe-area-inset-bottom)":
+      view flex-shrink=0 margin="6px 12px 0 12px" height=3 border-radius=2 overflow="hidden" background-color="story.track":
+        view width="100%" height=3 background-color="story.ink" transform-origin="0% 50%" animation="storyTime 7000ms linear both"
+      StoryHeader(photo=story.photo, name=story.name, leave=leave)
+      if story.picture != "":
+        image story.picture alt=(story.caption == "" ? "Story photo" : story.caption) testId="story-image" width="100%" flex=1 min-height=0 object-fit="contain"
+        if story.caption != "":
+          text story.caption testId="story-view-caption" flex-shrink=0 padding="12px 20px 0 20px" text-align="center" font-size=15 line-height=1.4 color="story.ink"
+      else:
+        column flex=1 min-height=0 margin="0 8px" padding="0 24px" border-radius=16 align-items="center" justify-content="center" background-color=(story.tone == 1 ? "story.blue" : story.tone == 2 ? "story.plum" : "story.green"):
+          text story.text testId="story-text" text-align="center" font-size=24 font-weight=600 line-height=1.35 color="story.ink"
+      row padding="12px 12px 10px 12px" flex-shrink=0:
+        button class=Press press=reply testId="reply" aria-label=`Reply to ${story.name}` appearance="none" flex=1 min-width=0 height=44 padding="0 18px" box-sizing="border-box" border-width=1 border-style="solid" border-color="story.track" border-radius=22 background-color="transparent" display="flex" align-items="center":
+          text `Reply to ${story.short}…` font-size=15 color="story.dim"

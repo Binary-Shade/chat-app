@@ -230,7 +230,7 @@ async fn session(mut tx: sqlx::Transaction<'_, sqlx::Postgres>, user: User) -> R
     Ok(Json(json!({"user":user,"token":secret})))
 }
 
-fn bearer(headers: &HeaderMap) -> Result<Vec<u8>, Error> {
+pub fn bearer(headers: &HeaderMap) -> Result<Vec<u8>, Error> {
     headers
         .get("authorization")
         .and_then(|v| v.to_str().ok())

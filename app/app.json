@@ -9,15 +9,34 @@
   "host": {
     "android": {
       "applicationId": "com.binaryshade.chater",
-      "minSdkVersion": 29
+      "minSdkVersion": 29,
+      "notificationChannels": [
+        {
+          "id": "messages",
+          "name": "Messages",
+          "importance": "high"
+        }
+      ],
+      "notificationIcon": "assets/notification.png"
     }
   },
   "web_mounted_references": true,
-  "packages": ["local/bump"],
-  "icons": [{ "src": "assets/icon-1024.png", "sizes": "1024x1024", "type": "image/png", "purpose": "any maskable" }],
+  "packages": [
+    "local/bump",
+    "@exact/notifications"
+  ],
+  "icons": [
+    {
+      "src": "assets/icon-1024.png",
+      "sizes": "1024x1024",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ],
   "grants": [
     "net.fetch http://192.168.1.2:8787",
     "net.websocket wss://192.168.1.2:8787",
+    "notifications.push",
     "secret.keep auth.token",
     "fs.read app:/tmp/picked"
   ],
@@ -28,5 +47,9 @@
       "reconnect": true,
       "idle_ms": 60000
     }
-  }
+  },
+  "permissions": {
+    "android.permission.POST_NOTIFICATIONS": "Chater tells you when a message arrives."
+  },
+  "quiet_push_when_shown": true
 }

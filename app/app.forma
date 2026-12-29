@@ -33,6 +33,11 @@ theme
   story.plum = #43305f  scheme=fixed
   story.green = #1f4a3a  scheme=fixed
   story.ink = #ffffff  scheme=fixed
+  story.page = #000000  scheme=fixed
+  story.dim = #ffffffb3  scheme=fixed
+  story.glass = #ffffff24  scheme=fixed
+  story.scrim = #00000099  scheme=fixed
+  story.danger = #f87171  scheme=fixed
   story.track = #ffffff55  scheme=fixed
   receipt.read = light-dark(#438db5, #5aa9d1)
   receipt.sent = light-dark(#8c8c8c, #7a7a7a)

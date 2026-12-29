@@ -2,6 +2,7 @@ mod auth;
 mod connect;
 mod conversations;
 mod media;
+mod push;
 mod reactions;
 mod social;
 mod socket;
@@ -26,6 +27,7 @@ struct AppState {
     events: tokio::sync::broadcast::Sender<socket::Event>,
     workers: std::sync::Arc<tokio::sync::Semaphore>,
     dummy: std::sync::Arc<String>,
+    push: push::Push,
 }
 
 #[derive(Serialize)]
@@ -68,6 +70,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         database,
         nearby: Default::default(),
         presence: Default::default(),
+        push: push::Push::from_env()?,
         events: tokio::sync::broadcast::channel(256).0,
         workers: std::sync::Arc::new(tokio::sync::Semaphore::new(4)),
         dummy: std::sync::Arc::new(
@@ -78,6 +81,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .merge(auth::routes())
         .merge(conversations::routes())
         .merge(media::routes())
+        .merge(push::routes())
         .merge(reactions::routes())
         .merge(socket::routes())
         .merge(social::routes())

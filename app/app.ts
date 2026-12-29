@@ -58,11 +58,16 @@ type Saved = {
   client_id: string, sequence: number, text: string, sent_at: number, status: string,
   reactions?: { user_id: string, emoji: string }[],
   media?: { id: string, width: number, height: number } | null
+  reply_to?: { id: string, sender_id: string, sender_name: string, text: string, photo: boolean, deleted?: boolean } | null
+  edited?: boolean
+  deleted?: boolean
 }
 type Summary = {
   id: string, kind: string, title: string, peer_id: string | null, last_sequence: number,
   last_message: Saved | null, delivered: number, unread_count: number,
   peer_email?: string | null, avatar_key?: string | null, member_count: number, online?: boolean
+  // The last sequence I cleared from this chat.
+  cleared?: number
 }
 
 // A signed-in request. With a body and no method it is a POST.
@@ -199,7 +204,7 @@ function toChat(c: Summary, me: string, open: string, offset: number, now: numbe
   }
   return {
     id: c.id, name: c.title, short: c.title.split(" ")[0], photo: photo(c.avatar_key, c.peer_id ?? c.id),
-    preview: last ? (from + (last.text || (last.media ? "📷 Photo" : ""))).slice(0, 120) : "No messages yet", time,
+    preview: last ? (from + (last.deleted ? "Message deleted" : last.text || (last.media ? "📷 Photo" : ""))).slice(0, 120) : "No messages yet", time,
     unread: c.id === open ? 0 : c.unread_count, online: c.online === true, typing: false, group,
     peer: c.peer_id ?? "", email: c.peer_email ?? "", members: c.member_count,
     status: last && last.sender_id === me ? last.status : ""
@@ -207,7 +212,16 @@ function toChat(c: Summary, me: string, open: string, offset: number, now: numbe
 }
 
 // Saved messages of one chat, in order, as the screen shows them.
+// A request from Claude on the PC ends with the words that answer it (bridge/channel.py).
+const request_for_permission = /\n\nReply yes ([a-km-z]{5}) or no \1$/
+const verdict = /^\s*(y|yes|n|no)\s+([a-km-z]{5})\s*$/i
+
 function toMessages(saved: Saved[], chat: Summary, me: string, names: string[], offset: number, now: number) {
+  const verdicts = new Map<string, string>()
+  for (const m of saved) {
+    const found = m.sender_id === me ? verdict.exec(m.text) : null
+    if (found) verdicts.set(found[2].toLowerCase(), found[1][0].toLowerCase() === "y" ? "Allowed" : "Denied")
+  }
   const today = dayOf(now, offset)
   let previous = -1
   return saved.map(m => {
@@ -215,13 +229,20 @@ function toMessages(saved: Saved[], chat: Summary, me: string, names: string[], 
     const newDay = day !== previous
     previous = day
     const mine = m.sender_id === me
+    const ask = !mine && chat.kind === "direct" ? request_for_permission.exec(m.text) : null
+    const body = ask ? m.text.slice(0, ask.index) : m.text
     return {
       // My own messages keep the ID made on this phone, so a sent one does not jump.
-      id: mine ? m.client_id : m.id, chat: chat.id, body: m.text, mine,
+      id: mine ? m.client_id : m.id, chat: chat.id, body, mine,
+      ask: ask?.[1] ?? "", verdict: ask ? verdicts.get(ask[1]) ?? "" : "",
       sender: chat.kind === "group" && !mine ? m.sender_name : "",
       time: clock(m.sent_at, offset), day: dayLabel(day, today), newDay, status: mine ? m.status : "",
-      parts: tagged(m.text, names), server: m.id, tallies: tally(m.reactions, me),
-      media: m.media ? mediaUrl(m.media.id) : "", tall: m.media ? shownHeight(m.media) : 0
+      parts: tagged(body, names), server: m.id, tallies: tally(m.reactions, me),
+      media: m.media ? mediaUrl(m.media.id) : "", tall: m.media ? shownHeight(m.media) : 0,
+      quoteId: m.reply_to?.id ?? "",
+      quoteName: !m.reply_to ? "" : m.reply_to.sender_id === me ? "You" : m.reply_to.sender_name,
+      quoteText: !m.reply_to ? "" : m.reply_to.deleted ? "Deleted message" : m.reply_to.text || (m.reply_to.photo ? "📷 Photo" : ""),
+      edited: !!m.edited && !m.deleted, deleted: !!m.deleted
     }
   })
 }
@@ -242,8 +263,9 @@ export async function syncChats(me: string, open: string, from: number, offset: 
     const current = summaries.find(c => c.id === open)
     let messages: any[] = []
     let first = 0
-    if (current && current.last_sequence > 0) {
-      first = Math.max(1, from > 0 ? from : current.last_sequence - 29, current.last_sequence - 499)
+    const cleared = current?.cleared ?? 0
+    if (current && current.last_sequence > cleared) {
+      first = Math.max(cleared + 1, from > 0 ? from : current.last_sequence - 29, current.last_sequence - 499)
       const saved: Saved[] = []
       let after: number | null = first - 1
       while (after !== null && saved.length < 500) {
@@ -280,7 +302,7 @@ export async function syncChats(me: string, open: string, from: number, offset: 
     }
     return {
       error: "", me, chats: summaries.map(c => toChat(c, me, open, offset, now)),
-      chat: current ? open : "", messages, first, more: first > 1, others
+      chat: current ? open : "", messages, first, more: first > (current?.cleared ?? 0) + 1, others
     }
   } catch {
     return failed(unreachable)
@@ -292,9 +314,11 @@ export async function openChat(me: string, email: string, offset: number, now: n
 }
 
 // `id` is reused on a retry, so the server saves the message once.
-export async function sendMessage(chat: string, id: string, body: string) {
+// `quoted` is the message answered, or empty.
+export async function sendMessage(chat: string, id: string, body: string, quoted: string) {
   try {
-    const reply = await request(`/conversations/${chat}/messages`, { client_id: id, text: body })
+    const reply = await request(`/conversations/${chat}/messages`,
+      { client_id: id, text: body, reply_to: quoted || undefined })
     const ok = reply.status === 200
     return { id, ok, status: ok ? reply.data.status : "failed" }
   } catch {
@@ -317,12 +341,12 @@ async function upload(path: string, kind: string): Promise<{ id: string, error: 
   return { id: JSON.parse(new TextDecoder().decode(response.body)).id, error: "" }
 }
 
-export async function sendPhoto(chat: string, id: string, path: string, kind: string) {
+export async function sendPhoto(chat: string, id: string, path: string, kind: string, quoted: string) {
   const failed = { id, ok: false, status: "failed" }
   try {
     const sent = await upload(path, kind)
     if (!sent.id) return failed
-    const reply = await request(`/conversations/${chat}/messages`, { client_id: id, text: "", media_id: sent.id })
+    const reply = await request(`/conversations/${chat}/messages`, { client_id: id, text: "", media_id: sent.id, reply_to: quoted || undefined })
     return reply.status === 200 ? { id, ok: true, status: reply.data.status } : failed
   } catch {
     return failed
@@ -363,7 +387,10 @@ function toContact(p: any) {
 function toStory(s: any) {
   return {
     id: s.owner_id, name: s.name, short: s.name.split(" ")[0], photo: photo(s.avatar_key, s.owner_id),
-    text: s.text ?? "", tone: s.tone ?? 1, picture: s.picture_key ? picture(s.picture_key) : ""
+    tone: s.tone ?? 1,
+    // A photo story keeps its caption where a text story keeps its words.
+    text: s.kind === "text" ? s.text ?? "" : "", caption: s.kind === "text" ? "" : s.text ?? "",
+    picture: s.media ? mediaUrl(s.media.id) : s.picture_key ? picture(s.picture_key) : ""
   }
 }
 
@@ -433,9 +460,14 @@ export async function editProfile(name: string, pictured: string, notify: string
   }
 }
 
-export async function publishStory(pictured: string) {
-  const key = pictured.slice(pictured.lastIndexOf("/") + 1, -4)
-  return done("/me/story", "PUT", { kind: "picture", picture_key: key })
+export async function publishStory(path: string, kind: string, caption: string) {
+  try {
+    const sent = await upload(path, kind)
+    if (!sent.id) return { ok: false, error: sent.error }
+    return done("/me/story", "PUT", { kind: "photo", media_id: sent.id, caption })
+  } catch {
+    return { ok: false, error: unreachable }
+  }
 }
 
 export async function removeStory() {
@@ -505,4 +537,27 @@ export async function connectDrop(id: string): Promise<boolean> {
 // An empty emoji takes my reaction back.
 export async function react(chat: string, message: string, emoji: string) {
   return done(`/conversations/${chat}/messages/${message}/reaction`, emoji ? "PUT" : "DELETE", emoji ? { emoji } : undefined)
+}
+
+export async function editMessage(chat: string, message: string, text: string) {
+  return done(`/conversations/${chat}/messages/${message}`, "PATCH", { text })
+}
+
+export async function deleteMessage(chat: string, message: string) {
+  return done(`/conversations/${chat}/messages/${message}`, "DELETE")
+}
+
+// Clears a chat for me alone; with `remove`, also takes it off my list.
+export async function forgetChat(chat: string, remove: boolean) {
+  return remove ? done(`/conversations/${chat}`, "DELETE") : done(`/conversations/${chat}/clear`, "POST")
+}
+
+// Where the server alerts this phone, for as long as this sign-in lasts.
+export async function savePush(token: string) {
+  return done("/me/push", "PUT", { token })
+}
+
+// The name I know a saved contact by.
+export async function renameContact(email: string, name: string) {
+  return done("/contacts", "POST", { email, name })
 }

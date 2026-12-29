@@ -66,7 +66,7 @@ component ProfileScreen(
                 text "Choose from gallery" font-size=15 font-weight=600 color="home.buttonInk"
                 // Unseen, over the label, so the tap opens the phone's photo picker.
                 // Not quite 0: Android gives no taps to a fully transparent element.
-                input id="avatar-file" testId="avatar-file" type="file" accept="image/*" change=picked aria-label="Choose from gallery" position="absolute" left=0 top=0 width="100%" height=44 opacity=0.01
+                input id="avatar-file" testId="avatar-file" type="file" accept="image/*" change=picked aria-label="Choose from gallery" position="absolute" left=0 top=0 width="100%" height=44 color="transparent" background-color="transparent" border="none" font-size=1 opacity=0.01
             row testId="pictures" justify-content="center" gap=12 padding="0 18px 20px 18px":
               for p in pictures key=p:
                 button class=Press press=choosePhoto(p) testId=`photo-${p}` aria-label="Use this picture" aria-pressed=(p == photo) appearance="none" width=52 height=52 padding=2 box-sizing="border-box" border-radius=26 border-width=2 border-style="solid" border-color=(p == photo ? "home.icon" : "home.page") background-color="transparent":

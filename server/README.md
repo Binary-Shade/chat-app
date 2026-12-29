@@ -66,6 +66,16 @@ Generate a unique client ID for each outgoing message across all the sender's co
 - `GET /v1/media/{id}` returns the JPEG without authentication. The UUID is the access key; use it only for photos that should be visible to anyone who has the link.
 - `PATCH /v1/me` accepts `avatar_key: "m-<media uuid>"` for an image uploaded by that account. Existing bundled avatar keys remain valid.
 
+A send may name `reply_to`, the ID of a message in the same chat; another ID returns 400 `invalid_reply`. Every message has `reply_to`: `{id,sender_id,sender_name,text,photo}` or null, with `text` cut to 200 characters.
+
+The sender may change a text message with `PATCH /v1/conversations/{id}/messages/{message_id}` `{text}`, or delete any of their messages with `DELETE` on the same path; both return 204. Messages carry `edited` and `deleted`. A deleted message keeps its place with empty `text`, no media and no reactions, and its photo is removed unless something else shows it.
+
+`POST /v1/conversations/{id}/clear` hides the history so far from the caller alone. `DELETE /v1/conversations/{id}` also takes the chat off their list until a new message arrives or they open it again. Summaries carry `cleared`, the last hidden sequence.
+
+`PUT /v1/me/push` `{token}` keeps this phone's Firebase token for the current session, and `DELETE` forgets it; both return 204. A new message alerts the other members who have notifications on. Set `FIREBASE_KEY` in `.env` to a service account key file outside this folder; without it nothing is sent. An approval request's alert does not include its text.
+
+A name saved in my contacts replaces that person's own name in my chat list, history, rosters, stories and alerts.
+
 History starts with the latest 30 messages. For older pages, pass the returned cursor as `before`. On reconnect, subscribe first, refresh the inbox and request `after` the last contiguous sequence saved for each chat. Keep passing the next cursor as `after` until it is null. Both bounds are exclusive. Merge by message ID and use sequence for order.
 
 Run one API process for live delivery. Each connected member receives `message.created` with the saved message, `message.status` with the acknowledging user's positions, and `conversation.updated` to refresh summaries. Only presence events describe online state. A slow consumer that falls behind the event buffer reconnects and recovers through history.
@@ -88,7 +98,7 @@ Keep the existing event envelope. A first socket opening and a last socket closi
 
 ### Stories
 
-`PUT /v1/me/story` replaces the current story with either `{"kind":"picture","picture_key":"oggy"}` or `{"kind":"text","text":"Hello","tone":2}`. Use the bundled keys above or 1–1,000 characters and a tone from 1 to 3. The response contains `owner_id,name,avatar_key,kind,picture_key,text,tone,created_at,expires_at`. Unused story fields are null. Stories expire after 24 hours. `GET /v1/me/story` returns the current story or 404. `DELETE /v1/me/story` returns 204. `GET /v1/stories` returns `{stories:[...]}` for mutual contacts, newest first.
+`PUT /v1/me/story` replaces the current story with either `{"kind":"picture","picture_key":"oggy"}` or `{"kind":"text","text":"Hello","tone":2}`, or a photo, `{"kind":"photo","media_id":"…","caption":"At the beach"}`, with media this account uploaded and an optional caption of up to 200 characters. Use the bundled keys above or 1–1,000 characters and a tone from 1 to 3. The response contains `owner_id,name,avatar_key,kind,picture_key,text,tone,created_at,expires_at,media`; a photo story has `media` as `{id,width,height}` and its caption in `text`. Unused story fields are null. Stories expire after 24 hours. Publishing or deleting sends mutual contacts a `story.changed` event. An expired or deleted story leaves its photo stored. `GET /v1/me/story` returns the current story or 404. `DELETE /v1/me/story` returns 204. `GET /v1/stories` returns `{stories:[...]}` for mutual contacts, newest first.
 
 ### Connect
 

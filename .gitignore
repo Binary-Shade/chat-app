@@ -7,3 +7,5 @@ server/.pgdata/
 backups/
 __pycache__/
 .env
+google-services.json
+*firebase-adminsdk*.json

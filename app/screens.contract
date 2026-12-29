@@ -1,5 +1,5 @@
-// New chat, new contact, new community, stories and details.
-use Row, Story from "./home.contract"
+// New chat, new contact, new community and details.
+use Row from "./home.contract"
 use Press, Icon, Header, Pill, Problem, Field, validEmail from "./ui.contract"
 use Quiet from "./connect.contract"
 
@@ -111,37 +111,20 @@ component NewCommunityScreen(contacts: Contact[128], problem: string, busy: bool
           Problem(message=problem)
         Pill(label=(busy ? "Creating…" : "Create community"), key="create-community", choose=submit, off=blank || busy)
 
-component AddStoryScreen(pictures: string[5], publish: action(string), leave: action()):
-  state selected = "assets/avatars/luffy.jpg"
-  action choose(p: string):
-    selected = p
-  action submit:
-    publish(selected)
-
-  view:
-    column width="100%" height="100%" box-sizing="border-box":
-      Header(title="Add story", leave=leave)
-      column flex=1 min-height=0 align-items="center" justify-content="center" gap=20 padding="0 18px":
-        image selected alt="Your story picture" testId="story-preview" width=300 height=300 border-radius=28 object-fit="cover"
-        row justify-content="center" gap=10:
-          for p in pictures key=p:
-            button class=Press press=choose(p) testId=`story-pick-${p}` aria-label="Use this picture" aria-pressed=(p == selected) appearance="none" width=52 height=52 padding=2 box-sizing="border-box" border-radius=26 border-width=2 border-style="solid" border-color=(p == selected ? "home.icon" : "home.page") background-color="transparent":
-              image p alt="" width=44 height=44 border-radius=22 object-fit="cover"
-      column padding="12px 18px calc(16px + env(safe-area-inset-bottom)) 18px" flex-shrink=0:
-        Pill(label="Share story", key="share-story", choose=submit)
-
-component StoryScreen(photo: string, caption: string, remove: action(), leave: action()):
-  view:
-    column width="100%" height="100%" box-sizing="border-box":
-      Header(title="Your story", leave=leave)
-      column flex=1 min-height=0 align-items="center" justify-content="center" padding="0 18px":
-        image photo alt="Your story" testId="story-picture" width=320 height=320 border-radius=28 object-fit="cover"
-        if caption != "":
-          text caption testId="story-caption" margin-top=16 text-align="center" font-size=17 color="home.ink"
-      column padding="12px 18px calc(16px + env(safe-area-inset-bottom)) 18px" flex-shrink=0:
-        Pill(label="Delete story", key="delete-story", choose=remove)
-
-component DetailsScreen(name: string, photo: string, group: bool, online: bool, email: string, count: number, saved: bool, members: Contact[128], myName: string, myPhoto: string, message: action(), toggleContact: action(), openPerson: action(string), leave: action()):
+component DetailsScreen(name: string, photo: string, group: bool, online: bool, email: string, count: number, saved: bool, members: Contact[128], myName: string, myPhoto: string, message: action(), toggleContact: action(), openPerson: action(string), clear: action(), erase: action(), leave: action(), rename: action(string)):
+  state naming = false
+  state given = ""
+  action startNaming:
+    given = name
+    naming = true
+  action stopNaming:
+    naming = false
+  action writeName(value: string):
+    given = value
+  action keepName:
+    if given.trim() != "":
+      rename(given.trim())
+      naming = false
   view:
     column width="100%" height="100%" box-sizing="border-box":
       Header(title=(group ? "Community info" : "Contact info"), leave=leave)
@@ -165,27 +148,13 @@ component DetailsScreen(name: string, photo: string, group: bool, online: bool, 
           else:
             column padding="0 18px":
               Pill(label="Message", key="message", choose=message)
+              if saved && naming:
+                input value=given input=writeName autofocus=true maxlength=40 placeholder="Name" aria-label="Contact name" testId="contact-name" height=48 margin="8px 0" padding="0 16px" border="none" border-radius=14 background-color="home.field" font-size=16 color="home.ink"
+                Pill(label="Save name", key="save-name", choose=keepName, off=(given.trim() == ""))
+                Quiet(label="Cancel", key="cancel-name", choose=stopNaming)
+              elif saved:
+                Quiet(label="Edit name", key="edit-name", choose=startNaming)
               Quiet(label=(saved ? "Remove contact" : "Add to contacts"), key="toggle-contact", choose=toggleContact)
-
-keyframes storyTime:
-  from scale="0.001 1"
-  to scale="1 1"
-
-// Someone else's story. The app closes it when the bar is full.
-component StoryViewScreen(story: Story, reply: action(), leave: action()):
-  view:
-    column width="100%" height="100%" box-sizing="border-box" gap=12 padding="8px 12px calc(12px + env(safe-area-inset-bottom)) 12px":
-      column flex=1 min-height=0 box-sizing="border-box" width="100%" padding=16 border-radius=28 background-color=(story.tone == 1 ? "story.blue" : story.tone == 2 ? "story.plum" : "story.green"):
-        view width="100%" height=4 border-radius=2 overflow="hidden" background-color="story.track":
-          view width="100%" height=4 background-color="story.ink" transform-origin="0% 50%" animation="storyTime 5000ms linear both"
-        row align-items="center" gap=10 padding="12px 0 0 0":
-          image story.photo alt="" width=36 height=36 border-radius=18 object-fit="cover" flex-shrink=0
-          text story.name testId="story-name" flex=1 min-width=0 font-size=15 font-weight=600 color="story.ink" white-space="nowrap" overflow="hidden" text-overflow="ellipsis"
-          button id="back" class=Press press=leave testId="back" aria-label="Close story" appearance="none" width=44 height=44 flex-shrink=0 padding=0 border="none" background-color="transparent" display="flex" align-items="center" justify-content="center":
-            Icon(d="M18 6L6 18M6 6l12 12", ink="story.ink", size=22, line=1.8)
-        column flex=1 min-height=0 align-items="center" justify-content="center" padding="0 12px":
-          if story.picture != "":
-            image story.picture alt="" testId="story-image" width=300 height=300 border-radius=24 object-fit="cover"
-          else:
-            text story.text testId="story-text" text-align="center" font-size=26 font-weight=600 line-height=1.35 color="story.ink"
-      Pill(label="Reply", key="reply", choose=reply)
+          column padding="8px 18px 0 18px":
+            Quiet(label="Clear chat history", key="clear-chat", choose=clear)
+            Quiet(label="Delete chat", key="delete-chat", choose=erase)

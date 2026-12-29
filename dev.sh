@@ -7,6 +7,9 @@ cd "$(dirname "$(readlink -f "$0")")/app" || exit 1
 export ANDROID_HOME="${ANDROID_HOME:-$HOME/Android/Sdk}"
 export KOTLINC="${KOTLINC:-$HOME/.local/share/exact-kotlin-2.2.21/kotlinc/bin/kotlinc}"
 EXACT="${EXACT:-$HOME/Documents/exact/.local/bin/exact}"
+# Building the notification package takes Gradle.
+command -v gradle >/dev/null || PATH="/opt/gradle/gradle-8.14.3/bin:$PATH"
+export PATH
 PACKAGE=com.binaryshade.chater
 
 stamp() {

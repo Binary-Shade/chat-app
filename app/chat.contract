@@ -45,6 +45,16 @@ type Message = {
   media: string = "",
   tall: number = 0,
   kind: string = "",
+  // For a reply: the message answered, who wrote it and what it said.
+  quoteId: string = "",
+  quoteName: string = "",
+  quoteText: string = "",
+  edited: bool = false,
+  // Deleted by its sender: only its place is left.
+  deleted: bool = false,
+  // Claude on the PC asking to use a tool: the ID that answers it, and the answer given.
+  ask: string = "",
+  verdict: string = "",
 }
 
 keyframes rise:
@@ -67,7 +77,8 @@ fn statusLabel(status: string) -> string =
 
 fn meta(m: Message) -> string:
   let label = m.mine ? statusLabel(m.status) : ""
-  label == "" ? m.time : `${m.time} · ${label}`
+  let at = m.edited ? `${m.time} · edited` : m.time
+  label == "" ? at : `${at} · ${label}`
 
 // The pictures built into the app, for reading offline and before the server's list arrives.
 fn bundled(emoji: string) -> string =
@@ -84,6 +95,14 @@ fn reactionLabel(tallies: Tally[64]) -> string:
   let total = sum(tallies.map(t => t.count))
   let used = tallies.map(t => t.emoji).join("")
   total > 1 ? `${used} ${total}` : used
+
+component Quote(name: string, words: string, mine: bool):
+  view:
+    row gap=8 align-items="stretch" padding="2px 0":
+      view width=3 flex-shrink=0 border-radius=2 background-color=(mine ? "home.buttonInk" : "home.icon")
+      column min-width=0 gap=1:
+        text name font-size=12 font-weight=700 color=(mine ? "home.buttonInk" : "home.ink") white-space="nowrap" overflow="hidden" text-overflow="ellipsis"
+        text words font-size=13 line-height=1.3 max-height=34 overflow="hidden" color=(mine ? "chat.mineNote" : "home.note")
 
 component ChatScreen(
   name: string,
@@ -104,9 +123,15 @@ component ChatScreen(
   people: Contact[128],
   // Up to 512 saved messages and 64 on their way.
   thread: Message[576],
-  deliver: action(string),
+  // Sends words, answering a message when the next three name one.
+  deliver: action(string, string, string, string),
   // Sends a photo from its file and MIME type.
-  deliverPhoto: action(string, string),
+  deliverPhoto: action(string, string, string, string, string),
+  // Changes the words of my message, or deletes it for everyone.
+  change: action(string, string),
+  remove: action(string),
+  // Why the last change or deletion did not happen.
+  problem: string,
   // Sets my reaction on a message, or takes it back with an empty emoji.
   react: action(string, string),
   catalog: Reaction[64],
@@ -117,6 +142,16 @@ component ChatScreen(
   state draft = ""
   // The message held, which is shown over the blurred chat with the reaction bar.
   state aimed = ""
+  // The message being answered, until the answer is sent.
+  state quoteId = ""
+  state quoteName = ""
+  state quoteText = ""
+  // My message being rewritten in the composer.
+  state editing = ""
+  // Whether "Delete" has been tapped once on the held message.
+  state doomed = false
+  // The permission request just answered here, until the answer is read back.
+  state judged = ""
   // The photo picked and not yet sent.
   state pickedPath = ""
   state pickedKind = ""
@@ -143,7 +178,8 @@ component ChatScreen(
     typed(true)
     focus("composer")
   action aim(id: string):
-    if thread.filter(m => m.id == id && m.server != "").length > 0:
+    if thread.filter(m => m.id == id && m.server != "" && !m.deleted).length > 0:
+      doomed = false
       refreshReactions()
       aimed = id
       showModal("react-sheet")
@@ -156,6 +192,46 @@ component ChatScreen(
     react(server, mine ? "" : emoji)
     close("react-sheet")
     aimed = ""
+  action answer(id: string, who: string, words: string):
+    if editing != "":
+      editing = ""
+      draft = ""
+    quoteId = id
+    quoteName = who
+    quoteText = words
+    close("react-sheet")
+    aimed = ""
+    focus("composer")
+  action judge(word: string, id: string):
+    judged = id
+    deliver(`${word} ${id}`, "", "", "")
+  action dropQuote:
+    quoteId = ""
+  action rewrite(server: string, body: string):
+    editing = server
+    draft = body
+    quoteId = ""
+    close("react-sheet")
+    aimed = ""
+    focus("composer")
+  action stopEditing:
+    editing = ""
+    draft = ""
+  action askDelete:
+    doomed = true
+  action keepMessage:
+    doomed = false
+  action erase(server: string):
+    remove(server)
+    close("react-sheet")
+    aimed = ""
+  // To the message a quote names, when it is loaded.
+  action showQuoted(server: string):
+    match thread.filter(x => x.server == server).at(0):
+      some(m):
+        scrollIntoView("transcript", m.id, block="center")
+      none:
+        quoteId = quoteId
   action picked(files: Picked[]):
     pickProblem = ""
     match files.at(0):
@@ -170,7 +246,8 @@ component ChatScreen(
         pickedPath = ""
   action sendPicked:
     if pickedPath != "":
-      deliverPhoto(pickedPath, pickedKind)
+      deliverPhoto(pickedPath, pickedKind, quoteId, quoteName, quoteText)
+      quoteId = ""
     close("photo-preview")
     pickedPath = ""
   action dropPicked:
@@ -188,7 +265,12 @@ component ChatScreen(
     viewing = ""
   action post:
     if draft.trim() != "":
-      deliver(draft.trim())
+      if editing != "":
+        change(editing, draft.trim())
+        editing = ""
+      else:
+        deliver(draft.trim(), quoteId, quoteName, quoteText)
+        quoteId = ""
       draft = ""
       typed(false)
     focus("composer")
@@ -230,7 +312,12 @@ component ChatScreen(
                       background-color=(m.mine ? "home.button" : "home.field")
                       if group && m.sender != "":
                         text m.sender testId=`sender-${m.id}` font-size=13 font-weight=700 color="home.ink"
-                      if m.media != "":
+                      if m.quoteId != "":
+                        button class=Press press=showQuoted(m.quoteId) contextmenu=aim(m.id) testId=`quote-${m.id}` aria-label=`Replying to ${m.quoteName}: ${m.quoteText}` appearance="none" padding=0 margin-bottom=4 border="none" background-color="transparent" text-align="left":
+                          Quote(name=m.quoteName, words=m.quoteText, mine=m.mine)
+                      if m.deleted:
+                        text "This message was deleted" testId=`deleted-${m.id}` font-size=15 font-style="italic" color=(m.mine ? "chat.mineNote" : "home.note")
+                      elif m.media != "":
                         button class=Press press=enlarge(m.media) contextmenu=aim(m.id) testId=`photo-${m.id}` aria-label="Photo" appearance="none" width=220 height=m.tall max-width="100%" padding=0 border="none" border-radius=14 overflow="hidden" background-color="home.pressed":
                           image m.media alt="" width="100%" height=m.tall object-fit="cover"
                       elif m.parts.length == 0:
@@ -239,6 +326,14 @@ component ChatScreen(
                         text testId=`body-${m.id}` font-size=16 line-height=1.4 white-space="pre-wrap" overflow-wrap="break-word" color=(m.mine ? "home.buttonInk" : "home.ink"):
                           for p in m.parts key=p.key:
                             text p.text font-weight=(p.tag ? 700 : 400) color=(m.mine ? "home.buttonInk" : p.tag ? "receipt.read" : "home.ink") text-decoration-line=(p.tag && m.mine ? "underline" : "none")
+                      if m.ask != "" && (m.verdict != "" || judged == m.ask):
+                        text (m.verdict != "" ? m.verdict : "Answer sent") testId=`verdict-${m.id}` margin-top=4 font-size=13 font-weight=700 color="home.ink"
+                      elif m.ask != "":
+                        row gap=8 margin-top=6:
+                          button class=Press press=judge("yes", m.ask) testId=`allow-${m.id}` appearance="none" height=44 padding="0 22px" border="none" border-radius=22 background-color="home.button":
+                            text "Allow" font-size=15 font-weight=700 color="home.buttonInk"
+                          button class=Press press=judge("no", m.ask) testId=`deny-${m.id}` appearance="none" height=44 padding="0 22px" border="none" border-radius=22 background-color="home.raised":
+                            text "Deny" font-size=15 font-weight=700 color="text.danger"
                       text meta(m) testId=`meta-${m.id}` align-self="flex-end" font-size=11 color=(m.mine ? "chat.mineNote" : "home.note")
                     if m.tallies.length > 0:
                       // Keyed by what it says, so the pill pops again when that changes.
@@ -278,13 +373,31 @@ component ChatScreen(
       if pickProblem != "":
         text pickProblem testId="pick-problem" role="status" text-align="center" padding="6px 18px" font-size=12 color="text.danger" flex-shrink=0
 
+      if problem != "":
+        text problem testId="change-problem" role="alert" text-align="center" padding="6px 18px" font-size=12 color="text.danger" flex-shrink=0
+
+      if editing != "":
+        row testId="edit-bar" align-items="center" gap=8 flex-shrink=0 margin="0 18px" padding="6px 2px 6px 12px" border-radius=16 background-color="home.field":
+          column flex=1 min-width=0:
+            text "Editing message" font-size=12 font-weight=700 color="home.ink"
+            text "Send to save your change" font-size=13 color="home.note"
+          button class=Press press=stopEditing retainFocus=true testId="stop-edit" aria-label="Stop editing" appearance="none" width=40 height=40 flex-shrink=0 padding=0 border="none" background-color="transparent" display="flex" align-items="center" justify-content="center":
+            Icon(d="M18 6L6 18M6 6l12 12", ink="home.note", size=18, line=2)
+
+      if quoteId != "":
+        row testId="reply-bar" align-items="center" gap=8 flex-shrink=0 margin="0 18px" padding="6px 2px 6px 12px" border-radius=16 background-color="home.field":
+          column flex=1 min-width=0:
+            Quote(name=`Replying to ${quoteName}`, words=quoteText, mine=false)
+          button class=Press press=dropQuote retainFocus=true testId="drop-reply" aria-label="Cancel reply" appearance="none" width=40 height=40 flex-shrink=0 padding=0 border="none" background-color="transparent" display="flex" align-items="center" justify-content="center":
+            Icon(d="M18 6L6 18M6 6l12 12", ink="home.note", size=18, line=2)
+
       row align-items="flex-end" gap=10 flex-shrink=0 box-sizing="border-box" width="100%"
         padding="8px 18px calc(10px + env(safe-area-inset-bottom)) 18px"
         view testId="attach" position="relative" width=48 height=48 flex-shrink=0 border-radius=24 overflow="hidden" display="flex" align-items="center" justify-content="center" background-color="home.field":
           Icon(d="M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM7 8.5a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0 -3 0M21 15l-5-5L5 21", ink="home.icon", size=22, line=1.8)
           // Unseen, over the icon, so the tap opens the phone's photo picker.
           // Not quite 0: Android gives no taps to a fully transparent element.
-          input id="chat-file" testId="chat-file" type="file" accept="image/*" change=picked aria-label="Send a photo" position="absolute" left=0 top=0 width=48 height=48 opacity=0.01
+          input id="chat-file" testId="chat-file" type="file" accept="image/*" change=picked aria-label="Send a photo" position="absolute" left=0 top=0 width=48 height=48 color="transparent" background-color="transparent" border="none" font-size=1 opacity=0.01
         textarea id="composer"
           value=draft
           input=edit
@@ -341,6 +454,25 @@ component ChatScreen(
                   image m.media alt="Photo" testId="react-photo" width=220 height=m.tall max-width="100%" border-radius=10 object-fit="cover"
                 else:
                   text m.body testId="react-body" font-size=16 line-height=1.4 max-height=220 overflow="hidden" white-space="pre-wrap" overflow-wrap="break-word" color=(m.mine ? "home.buttonInk" : "home.ink")
+              column testId="message-menu" min-width=180 padding="4px 0" border-radius=16 background-color="home.raised" box-shadow="0 10px 30px #00000033" animation="popIn 240ms ease-out 80ms both":
+                button class=Press press=answer(m.server, m.mine ? "You" : m.sender != "" ? m.sender : name, m.media != "" ? "📷 Photo" : m.body.slice(0, 200)) testId="menu-reply" appearance="none" height=44 padding="0 18px" border="none" background-color="transparent" display="flex" align-items="center" gap=12:
+                  Icon(d="M9 14L4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11", ink="home.icon", size=18, line=1.8)
+                  text "Reply" font-size=15 font-weight=600 color="home.ink"
+                if m.mine && m.media == "":
+                  button class=Press press=rewrite(m.server, m.body) testId="menu-edit" appearance="none" height=44 padding="0 18px" border="none" background-color="transparent" display="flex" align-items="center" gap=12:
+                    Icon(d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z", ink="home.icon", size=18, line=1.8)
+                    text "Edit" font-size=15 font-weight=600 color="home.ink"
+                if m.mine && !doomed:
+                  button class=Press press=askDelete testId="menu-delete" appearance="none" height=44 padding="0 18px" border="none" background-color="transparent" display="flex" align-items="center" gap=12:
+                    Icon(d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6", ink="home.icon", size=18, line=1.8)
+                    text "Delete" font-size=15 font-weight=600 color="text.danger"
+                if m.mine && doomed:
+                  text "Delete for everyone?" padding="8px 18px 2px 18px" font-size=13 color="home.note"
+                  row gap=4 padding="0 8px":
+                    button class=Press press=erase(m.server) testId="confirm-erase" appearance="none" height=44 padding="0 14px" border="none" background-color="transparent":
+                      text "Delete" font-size=15 font-weight=700 color="text.danger"
+                    button class=Press press=keepMessage testId="keep-message" appearance="none" height=44 padding="0 14px" border="none" background-color="transparent":
+                      text "Cancel" font-size=15 font-weight=600 color="home.ink"
 
       dialog id="photo-preview" popover="manual" class=Frost aria-label="Send this photo" closedby="any" close=dropped position="absolute" inset=0 margin=0 padding=0 width="100%" height="calc(100% - env(safe-area-inset-top))" max-width="100%" max-height="100%" border="none" background-color="home.veil":
         column width="100%" height="100%" box-sizing="border-box" padding="18px 18px calc(18px + env(safe-area-inset-bottom)) 18px" gap=18 align-items="center" justify-content="center":

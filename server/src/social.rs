@@ -1,5 +1,6 @@
 use crate::{
     AppState,
+    socket::Event,
     auth::{Account, Error, User},
 };
 use axum::{
@@ -151,6 +152,28 @@ async fn remove(
 enum Story {
     Picture { picture_key: String },
     Text { text: String, tone: i32 },
+    /// An uploaded photo, with a caption or none.
+    Photo {
+        media_id: Uuid,
+        #[serde(default)]
+        caption: String,
+    },
+}
+
+/// Tells mutual contacts, who see my stories, to read them again.
+async fn story_changed(state: &AppState, user: Uuid) {
+    let watching: Result<Vec<Uuid>, _> = sqlx::query_scalar(
+        "SELECT mine.user_id FROM contacts mine
+         JOIN contacts theirs ON theirs.owner_id=mine.user_id AND theirs.user_id=mine.owner_id
+         WHERE mine.owner_id=$1",
+    )
+    .bind(user)
+    .fetch_all(&state.database)
+    .await;
+    // A missed event only delays the story until the next read.
+    if let Ok(watching) = watching {
+        Event::publish(state, &watching, Uuid::nil(), user, "story.changed", json!({}));
+    }
 }
 
 async fn publish(
@@ -158,9 +181,25 @@ async fn publish(
     Account(user): Account,
     body: Body<Story>,
 ) -> Reply {
-    let (kind, key, text, tone) = match body.map_err(|_| INVALID)?.0 {
+    let (kind, key, text, tone, media) = match body.map_err(|_| INVALID)?.0 {
         Story::Picture { picture_key } if picture(&picture_key) => {
-            ("picture", Some(picture_key), None, None)
+            ("picture", Some(picture_key), None, None, None)
+        }
+        Story::Photo { media_id, caption }
+            if !caption.contains('\0') && caption.trim().chars().count() <= 200 =>
+        {
+            let owned: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM media WHERE id=$1 AND owner_id=$2)",
+            )
+            .bind(media_id)
+            .bind(user)
+            .fetch_one(&state.database)
+            .await?;
+            if !owned {
+                return Err(INVALID);
+            }
+            let caption = Some(caption.trim().to_owned()).filter(|c| !c.is_empty());
+            ("photo", None, caption, None, Some(media_id))
         }
         Story::Text { text, tone }
             if !text.trim().is_empty()
@@ -168,27 +207,29 @@ async fn publish(
                 && text.chars().count() <= 1000
                 && (1..=3).contains(&tone) =>
         {
-            ("text", None, Some(text), Some(tone))
+            ("text", None, Some(text), Some(tone), None)
         }
         _ => return Err(INVALID),
     };
     let mut tx = state.database.begin().await?;
     sqlx::query(
-        "INSERT INTO stories(owner_id,kind,picture_key,body,tone) VALUES($1,$2,$3,$4,$5)
+        "INSERT INTO stories(owner_id,kind,picture_key,body,tone,media_id) VALUES($1,$2,$3,$4,$5,$6)
          ON CONFLICT(owner_id) DO UPDATE SET kind=excluded.kind,picture_key=excluded.picture_key,
-         body=excluded.body,tone=excluded.tone,created_at=excluded.created_at,expires_at=excluded.expires_at"
+         body=excluded.body,tone=excluded.tone,media_id=excluded.media_id,created_at=excluded.created_at,expires_at=excluded.expires_at"
     )
     .bind(user)
         .bind(kind)
         .bind(key)
         .bind(text)
         .bind(tone)
+        .bind(media)
         .execute(&mut *tx).await?;
     let row = sqlx::query_scalar("SELECT to_jsonb(s) FROM story_details s WHERE owner_id=$1")
         .bind(user)
         .fetch_one(&mut *tx)
         .await?;
     tx.commit().await?;
+    story_changed(&state, user).await;
     Ok(Json(row))
 }
 
@@ -203,7 +244,7 @@ async fn mine(State(state): State<AppState>, Account(user): Account) -> Reply {
 
 async fn stories(State(state): State<AppState>, Account(user): Account) -> Reply {
     let rows: Vec<Value> = sqlx::query_scalar(
-        "SELECT to_jsonb(s) FROM story_details s
+        "SELECT to_jsonb(s) || jsonb_build_object('name', mine.name) FROM story_details s
          JOIN contacts mine ON mine.owner_id=$1 AND mine.user_id=s.owner_id
          JOIN contacts theirs ON theirs.owner_id=s.owner_id AND theirs.user_id=$1
          ORDER BY s.created_at DESC,s.owner_id",
@@ -222,5 +263,6 @@ async fn unpublish(
         .bind(user)
         .execute(&state.database)
         .await?;
+    story_changed(&state, user).await;
     Ok(StatusCode::NO_CONTENT)
 }

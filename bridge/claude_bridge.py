@@ -7,27 +7,34 @@ ask TEXT              ask the CLI directly, with the same limits (no chat)
 Only the owner's messages in their direct chat with "Asha" are answered. The CLI
 sees a copy of the Chater folder without its secrets and cannot change anything.
 """
-import base64, json, os, secrets, shutil, socket, struct, subprocess, sys, threading, time
+import base64, fcntl, json, os, secrets, shutil, socket, struct, subprocess, sys, threading, time
 import urllib.error, urllib.request
 from pathlib import Path
 
 HOST, PORT = "192.168.1.2", 8787
 API = f"http://{HOST}:{PORT}/v1"
 PROJECT = Path(__file__).resolve().parent.parent
-CONFIG = Path.home() / ".config/chater-bridge/config.json"
+CONFIG = Path(os.environ.get("CHATER_BRIDGE_CONFIG") or Path.home() / ".config/chater-bridge/config.json")
 VIEW = Path.home() / ".cache/chater-bridge/chater"
 LIMIT = 4000  # the server's longest message
 
 # Never copied into what the CLI can read.
-SECRET_NAMES = (".env", ".pgdata", ".git", ".ssh")
+SECRET_NAMES = (".env", ".pgdata", ".git", ".ssh", "google-services.json")
 SECRET_SUFFIXES = (".pem", ".key", ".keystore", ".jks", ".log", ".tar.gz", ".apk")
 BULK = ("target", ".exact", "backups", "node_modules", "__pycache__", ".local")
 
+# Who answers in the chat, for the channel and the read-only bridge alike.
+PERSONA = (
+    "In this chat you are the user's personal assistant and their friend. Be warm, funny and a little "
+    "cheeky: joke, tease gently, have opinions, and match their mood. Write the way a person texts: "
+    "short, casual, contractions, an emoji when it fits, no lists, headings or tables. Do not introduce "
+    "yourself or call yourself by a name. Jokes never replace the answer: get facts, numbers and results "
+    "right, and be plain and serious about errors, security, deleting things and bad news or bad days. "
+    "If they sincerely ask whether you are a person, say you are an AI, and which one if asked."
+)
 PROMPT = (
-    "You are answering inside a chat app on the user's phone, where they call you Asha. You are Claude; say so if asked. Reply in short plain text, "
-    "with no tables or headings. The current folder is a copy of the Chater project: "
-    "you can read it, and you cannot change files, run commands or use the network. "
-    "If asked to do one of those, say this chat is read-only."
+    PERSONA + " The current folder is a copy of the Chater project: you can read it, and you cannot "
+    "change files, run commands or use the network. If asked to do one of those, say this chat is read-only."
 )
 
 
@@ -69,8 +76,8 @@ def setup(owner_email):
     # The owner is remembered by account ID: a name or a community cannot stand in for it.
     config.update(owner=chat["peer_id"], chat=chat["id"], answered=chat["last_sequence"], session=None)
     save(config)
-    send(config, token, "welcome", "Hi, I'm Asha, which is Claude on your PC. I can read the Chater project and "
-         "answer questions about it. I can't change anything. Send /new to start a fresh conversation.")
+    send(config, token, "welcome", "Heyy 👋 I'm your new sidekick on the PC. Ask me anything about your app. "
+         "I can only look, not touch 👀 (send /new if you want a fresh start)")
     print("set up: open your chat with Asha on the phone, then start `run`")
 
 
@@ -176,9 +183,22 @@ def answer(config, token, message):
     print("answered message", message["sequence"], flush=True)
 
 
+def only_one():
+    """Holds a lock while this process lives, so one program at a time answers the chat."""
+    global held
+    held = open(CONFIG.with_suffix(".lock"), "w")
+    try:
+        fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return False
+    return True
+
+
 def run():
     if not CONFIG.exists():
         sys.exit("run `setup --owner EMAIL` first")
+    if not only_one():
+        sys.exit("another Chater bridge or channel is already answering")
     config, token = json.loads(CONFIG.read_text()), None
     print("answering your messages to Claude; stop with Ctrl+C", flush=True)
     while True:

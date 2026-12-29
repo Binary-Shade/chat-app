@@ -10,7 +10,7 @@ use axum::{
         rejection::{JsonRejection, QueryRejection},
     },
     http::StatusCode,
-    routing::{get, post, put},
+    routing::{delete, get, patch, post, put},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -24,6 +24,12 @@ pub fn routes() -> Router<AppState> {
         .route("/v1/conversations/{id}/members", get(roster))
         .route("/v1/conversations/direct", post(direct))
         .route("/v1/conversations/{id}/messages", get(history).post(send))
+        .route("/v1/conversations/{id}", delete(remove_chat))
+        .route("/v1/conversations/{id}/clear", post(clear))
+        .route(
+            "/v1/conversations/{id}/messages/{message_id}",
+            patch(edit).delete(remove),
+        )
         .route(
             "/v1/conversations/{id}/messages/{message_id}/reaction",
             put(react).delete(unreact),
@@ -57,6 +63,9 @@ struct SendMessage {
     text: String,
     #[serde(default)]
     media_id: Option<Uuid>,
+    /// The message this one answers, from the same chat.
+    #[serde(default)]
+    reply_to: Option<Uuid>,
 }
 
 #[derive(Serialize, sqlx::FromRow)]
@@ -72,6 +81,9 @@ struct Message {
     status: String,
     reactions: Value,
     media: Option<Value>,
+    reply_to: Option<Value>,
+    edited: bool,
+    deleted: bool,
 }
 
 async fn summaries(
@@ -81,20 +93,27 @@ async fn summaries(
 ) -> Result<Vec<Value>, Error> {
     Ok(sqlx::query_scalar(
         "SELECT jsonb_build_object(
-            'id', c.id, 'kind', c.kind, 'title', coalesce(c.title, peer.display_name),
+            'id', c.id, 'kind', c.kind, 'title', coalesce(c.title, saved.name, peer.display_name),
             'avatar_key', peer.avatar_key, 'peer_id', peer.id, 'peer_email',peer.email,
-            'last_sequence', c.last_sequence, 'last_message', to_jsonb(latest),
-            'delivered', mine.delivered, 'last_read', mine.last_read,
+            'last_sequence', c.last_sequence, 'last_message', CASE WHEN latest.id IS NOT NULL THEN
+                to_jsonb(latest) || jsonb_build_object('sender_name', coalesce(author.name, latest.sender_name)) END,
+            'delivered', mine.delivered, 'last_read', mine.last_read, 'cleared', mine.cleared,
             'member_count', (SELECT count(*) FROM conversation_members WHERE conversation_id=c.id),
             'unread_count', (SELECT count(*) FROM messages
-                WHERE conversation_id=c.id AND sequence>mine.last_read AND sender_id<>$1)
+                WHERE conversation_id=c.id AND sequence>mine.last_read AND sender_id<>$1
+                  AND deleted_at IS NULL)
          )
          FROM conversation_members mine
          JOIN conversations c ON c.id=mine.conversation_id
          LEFT JOIN users peer ON peer.id=CASE WHEN c.direct_low=$1 THEN c.direct_high ELSE c.direct_low END
          LEFT JOIN message_details latest ON latest.conversation_id=c.id AND latest.sequence=c.last_sequence
+              AND latest.sequence>mine.cleared
+         LEFT JOIN messages newest ON newest.conversation_id=c.id AND newest.sequence=c.last_sequence
+         LEFT JOIN contacts saved ON saved.owner_id=$1 AND saved.user_id=peer.id
+         LEFT JOIN contacts author ON author.owner_id=$1 AND author.user_id=latest.sender_id
          WHERE mine.user_id=$1 AND ($2::uuid IS NULL OR c.id=$2)
-         ORDER BY coalesce(latest.sent_at, floor(extract(epoch FROM c.created_at)*1000)::bigint) DESC, c.id"
+           AND (mine.hidden_at IS NULL OR c.last_sequence>mine.hidden_at)
+         ORDER BY coalesce(floor(extract(epoch FROM newest.sent_at)*1000)::bigint, floor(extract(epoch FROM c.created_at)*1000)::bigint) DESC, c.id"
     )
     .bind(user)
     .bind(id)
@@ -141,6 +160,12 @@ async fn direct(
         ));
     }
     let (id, created) = ensure_direct(&mut tx, user, peer).await?;
+    // Opening a deleted chat brings it back; what was cleared stays cleared.
+    sqlx::query("UPDATE conversation_members SET hidden_at=NULL WHERE conversation_id=$1 AND user_id=$2")
+        .bind(id)
+        .bind(user)
+        .execute(&mut *tx)
+        .await?;
     let summary = summaries(&mut tx, user, Some(id))
         .await?
         .pop()
@@ -180,8 +205,8 @@ async fn history(
         ));
     }
     let mut tx = state.database.begin().await?;
-    sqlx::query(
-        "SELECT 1 FROM conversation_members WHERE conversation_id=$1 AND user_id=$2 FOR SHARE",
+    let cleared: i64 = sqlx::query_scalar(
+        "SELECT cleared FROM conversation_members WHERE conversation_id=$1 AND user_id=$2 FOR SHARE",
     )
     .bind(id)
     .bind(user)
@@ -190,17 +215,39 @@ async fn history(
     .ok_or(MISSING)?;
     let forward = page.after.is_some();
     let sql = if forward {
-        "SELECT * FROM messages_with_reactions WHERE conversation_id=$1 AND sequence>$2 ORDER BY sequence LIMIT $3"
+        "SELECT * FROM messages_with_reactions WHERE conversation_id=$1 AND sequence>$2 AND sequence>$4 ORDER BY sequence LIMIT $3"
     } else {
-        "SELECT * FROM messages_with_reactions WHERE conversation_id=$1 AND sequence<$2 ORDER BY sequence DESC LIMIT $3"
+        "SELECT * FROM messages_with_reactions WHERE conversation_id=$1 AND sequence<$2 AND sequence>$4 ORDER BY sequence DESC LIMIT $3"
     };
     let mut messages = sqlx::query_as::<_, Message>(sql)
         .bind(id)
         .bind(page.after.or(page.before).unwrap_or(i64::MAX))
         .bind(limit + 1)
+        .bind(cleared)
         .fetch_all(&mut *tx)
         .await?;
+    let names: std::collections::HashMap<Uuid, String> =
+        sqlx::query_as("SELECT user_id,name FROM contacts WHERE owner_id=$1")
+            .bind(user)
+            .fetch_all(&mut *tx)
+            .await?
+            .into_iter()
+            .collect();
     tx.commit().await?;
+    for message in &mut messages {
+        if let Some(name) = names.get(&message.sender_id) {
+            message.sender_name.clone_from(name);
+        }
+        let quoted = message.reply_to.as_mut().filter(|q| q.is_object());
+        if let Some(quoted) = quoted
+            && let Some(name) = quoted["sender_id"]
+                .as_str()
+                .and_then(|id| Uuid::parse_str(id).ok())
+                .and_then(|id| names.get(&id))
+        {
+            quoted["sender_name"] = json!(name);
+        }
+    }
     let more = messages.len() > limit as usize;
     messages.truncate(limit as usize);
     let next = messages.last().filter(|_| more).map(|m| m.sequence);
@@ -275,9 +322,25 @@ async fn send(
         }
     }
     let sequence = lock_conversation(&mut tx, id, user).await? + 1;
+    if let Some(reply_to) = input.reply_to {
+        let here: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM messages WHERE id=$1 AND conversation_id=$2)",
+        )
+        .bind(reply_to)
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if !here {
+            return Err(Error(
+                StatusCode::BAD_REQUEST,
+                "invalid_reply",
+                "Reply to a message in this chat.",
+            ));
+        }
+    }
     let inserted = sqlx::query(
-        "INSERT INTO messages(conversation_id,sender_id,client_id,body,sequence,media_id)
-         VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT (sender_id,client_id) DO NOTHING",
+        "INSERT INTO messages(conversation_id,sender_id,client_id,body,sequence,media_id,reply_to)
+         VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (sender_id,client_id) DO NOTHING",
     )
     .bind(id)
     .bind(user)
@@ -285,6 +348,7 @@ async fn send(
     .bind(&input.text)
     .bind(sequence)
     .bind(input.media_id)
+    .bind(input.reply_to)
     .execute(&mut *tx)
     .await?
     .rows_affected()
@@ -293,13 +357,15 @@ async fn send(
     let message = sqlx::query_as::<_, Message>(
         "SELECT * FROM messages_with_reactions
          WHERE sender_id=$1 AND client_id=$2 AND conversation_id=$3 AND text=$4
-           AND (media->>'id')::uuid IS NOT DISTINCT FROM $5",
+           AND (media->>'id')::uuid IS NOT DISTINCT FROM $5
+           AND (reply_to->>'id')::uuid IS NOT DISTINCT FROM $6",
     )
     .bind(user)
     .bind(&input.client_id)
     .bind(id)
     .bind(&input.text)
     .bind(input.media_id)
+    .bind(input.reply_to)
     .fetch_optional(&mut *tx)
     .await?
     .ok_or(Error(
@@ -318,6 +384,7 @@ async fn send(
         .await?;
     let recipients = members(&mut tx, id).await?;
     tx.commit().await?;
+    crate::push::notify(&state, id, user, &message.text, message.media.is_some());
     Event::publish(
         &state,
         &recipients,
@@ -507,7 +574,7 @@ async fn roster(
 ) -> Reply {
     let id = Uuid::parse_str(&id).map_err(|_| INVALID)?;
     let rows: Vec<Value> = sqlx::query_scalar(
-        "SELECT jsonb_build_object('id',u.id,'name',u.display_name,'avatar_key',u.avatar_key,
+        "SELECT jsonb_build_object('id',u.id,'name',coalesce(c.name,u.display_name),'avatar_key',u.avatar_key,
          'email',CASE WHEN u.id=$1 OR c.user_id IS NOT NULL THEN u.email END)
          FROM conversation_members mine JOIN conversation_members other USING(conversation_id)
          JOIN users u ON u.id=other.user_id LEFT JOIN contacts c ON c.owner_id=$1 AND c.user_id=u.id
@@ -569,6 +636,7 @@ async fn change_reaction(
         "SELECT 1 FROM messages m
          JOIN conversation_members member ON member.conversation_id=m.conversation_id
          WHERE m.id=$1 AND m.conversation_id=$2 AND member.user_id=$3
+           AND m.deleted_at IS NULL AND m.sequence>member.cleared
          FOR UPDATE OF m FOR KEY SHARE OF member",
     )
     .bind(message)
@@ -625,4 +693,136 @@ async fn change_reaction(
         );
     }
     Ok(Json(json!({"message_id":message,"reactions":reactions})))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Edit {
+    text: String,
+}
+
+const NOT_YOURS: Error = Error(
+    StatusCode::NOT_FOUND,
+    "message_missing",
+    "Only your own messages can be changed.",
+);
+
+async fn edit(
+    State(state): State<AppState>,
+    Account(user): Account,
+    Path(ids): Path<(String, String)>,
+    body: Body<Edit>,
+) -> Result<StatusCode, Error> {
+    let id = Uuid::parse_str(&ids.0).map_err(|_| INVALID)?;
+    let message = Uuid::parse_str(&ids.1).map_err(|_| INVALID)?;
+    let text = body.map_err(|_| INVALID)?.0.text;
+    if text.trim().is_empty() || text.chars().count() > 4000 || text.contains('\0') {
+        return Err(INVALID);
+    }
+    let mut tx = state.database.begin().await?;
+    lock_conversation(&mut tx, id, user).await?;
+    // A photo has no words to change.
+    let found = sqlx::query(
+        "UPDATE messages SET body=$4, edited_at=CASE WHEN body=$4 THEN edited_at ELSE now() END
+         WHERE id=$1 AND conversation_id=$2 AND sender_id=$3 AND deleted_at IS NULL AND media_id IS NULL",
+    )
+    .bind(message)
+    .bind(id)
+    .bind(user)
+    .bind(&text)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected()
+        == 1;
+    if !found {
+        return Err(NOT_YOURS);
+    }
+    let recipients = members(&mut tx, id).await?;
+    tx.commit().await?;
+    Event::updated(&state, &recipients, id, user);
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Deletes my message for everyone. Its photo goes too, unless something else shows it.
+async fn remove(
+    State(state): State<AppState>,
+    Account(user): Account,
+    Path(ids): Path<(String, String)>,
+) -> Result<StatusCode, Error> {
+    let id = Uuid::parse_str(&ids.0).map_err(|_| INVALID)?;
+    let message = Uuid::parse_str(&ids.1).map_err(|_| INVALID)?;
+    let mut tx = state.database.begin().await?;
+    lock_conversation(&mut tx, id, user).await?;
+    let media: Option<Uuid> = sqlx::query_scalar(
+        "SELECT media_id FROM messages WHERE id=$1 AND conversation_id=$2 AND sender_id=$3",
+    )
+    .bind(message)
+    .bind(id)
+    .bind(user)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or(NOT_YOURS)?;
+    sqlx::query(
+        "UPDATE messages SET body='', media_id=NULL, deleted_at=coalesce(deleted_at, now())
+         WHERE id=$1",
+    )
+    .bind(message)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query("DELETE FROM message_reactions WHERE message_id=$1")
+        .bind(message)
+        .execute(&mut *tx)
+        .await?;
+    if let Some(media) = media {
+        sqlx::query(
+            "DELETE FROM media WHERE id=$1
+             AND NOT EXISTS(SELECT 1 FROM messages WHERE media_id=$1)
+             AND NOT EXISTS(SELECT 1 FROM stories WHERE media_id=$1)
+             AND NOT EXISTS(SELECT 1 FROM users WHERE avatar_key='m-'||$1::text)",
+        )
+        .bind(media)
+        .execute(&mut *tx)
+        .await?;
+    }
+    let recipients = members(&mut tx, id).await?;
+    tx.commit().await?;
+    Event::updated(&state, &recipients, id, user);
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Hides what a chat holds so far from me alone, and with `hide` takes it off my list.
+async fn forget(state: AppState, user: Uuid, id: &str, hide: bool) -> Result<StatusCode, Error> {
+    let id = Uuid::parse_str(id).map_err(|_| INVALID)?;
+    let mut tx = state.database.begin().await?;
+    let last = lock_conversation(&mut tx, id, user).await?;
+    sqlx::query(
+        "UPDATE conversation_members SET cleared=$3, delivered=greatest(delivered,$3),
+         last_read=greatest(last_read,$3), hidden_at=CASE WHEN $4 THEN $3 ELSE hidden_at END
+         WHERE conversation_id=$1 AND user_id=$2",
+    )
+    .bind(id)
+    .bind(user)
+    .bind(last)
+    .bind(hide)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Event::updated(&state, &[user], id, user);
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn clear(
+    State(state): State<AppState>,
+    Account(user): Account,
+    Path(id): Path<String>,
+) -> Result<StatusCode, Error> {
+    forget(state, user, &id, false).await
+}
+
+async fn remove_chat(
+    State(state): State<AppState>,
+    Account(user): Account,
+    Path(id): Path<String>,
+) -> Result<StatusCode, Error> {
+    forget(state, user, &id, true).await
 }
