@@ -8,6 +8,11 @@ theme
   text.danger = light-dark(#b91c1c, #fca5a5)  pair=home.page
   chat.mineNote = light-dark(#cfcfcf, #4a4a4a)
 
+  recap.page = light-dark(#15111f, #15111f)
+  recap.gold = light-dark(#c9a96a73, #c9a96a73)
+  recap.cream = light-dark(#f6efe4, #f6efe4)
+  recap.rose = light-dark(#e8b4bc, #e8b4bc)
+  recap.chip = light-dark(#ffffff14, #ffffff14)
   home.page = light-dark(#ffffff, #121212)
   home.raised = light-dark(#ffffff, #1f1f1f)
   home.pressed = light-dark(#f7f7f7, #1c1c1c)

@@ -33,14 +33,15 @@ type Spot = {
 }
 
 // The community's picture with its members circling it. Each newcomer flies in.
-component Gathering(photo: string, members: Contact[128]):
+component Gathering(photo: string, members: Contact[128], rings: bool):
   state spots: Spot[8] = [Spot(slot=0, left=126, top=10), Spot(slot=1, left=126, top=242), Spot(slot=2, left=242, top=126), Spot(slot=3, left=10, top=126), Spot(slot=4, left=208, top=44), Spot(slot=5, left=44, top=208), Spot(slot=6, left=208, top=208), Spot(slot=7, left=44, top=44)]
   view:
     view testId="gathering" position="relative" width=300 height=300 flex-shrink=0:
-      view position="absolute" left=0 top=40 width=300 height=220 pointer-events="none":
-        Ring(order=0)
-        Ring(order=1)
-        Ring(order=2)
+      if rings:
+        view position="absolute" left=0 top=40 width=300 height=220 pointer-events="none":
+          Ring(order=0)
+          Ring(order=1)
+          Ring(order=2)
       view position="absolute" left=0 top=0 width=300 height=300 animation="orbit 40s linear infinite" pointer-events="none":
         for spot in spots key=spot.slot:
           for m in members.slice(spot.slot, spot.slot + 1) key=m.id:
@@ -115,7 +116,7 @@ component GatherScreen(
         scroll flex=1 min-height=0 width="100%":
           column width="100%" align-items="center" padding-bottom="calc(20px + env(safe-area-inset-bottom))":
             view position="relative" width=300 height=300 flex-shrink=0:
-              Gathering(photo=photo, members=members)
+              Gathering(photo=photo, members=members, rings=true)
               for a in arrived key=a.id:
                 view position="absolute" left=0 top=40 width=300 height=220 pointer-events="none":
                   Confetti()

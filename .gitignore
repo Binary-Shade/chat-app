@@ -12,3 +12,6 @@ google-services.json
 
 deploy/.env
 deploy/secrets/
+
+# Reference images from elsewhere, for design only.
+recap-ideas/
