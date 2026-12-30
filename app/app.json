@@ -21,6 +21,12 @@
     }
   },
   "web_mounted_references": true,
+  "protocol_handlers": [
+    {
+      "protocol": "kuddu",
+      "url": "/join?url=%s"
+    }
+  ],
   "packages": [
     "local/bump",
     "local/gallery",

@@ -8,7 +8,7 @@ use AuthScreen from "./auth.contract"
 use Contact, NewChatScreen, NewContactScreen, NewCommunityScreen, DetailsScreen from "./screens.contract"
 use CommunityScreen from "./community.contract"
 use AddStoryScreen, StoryScreen, StoryViewScreen from "./stories.contract"
-use ConnectScreen, Peer from "./connect.contract"
+use ConnectScreen, InviteScreen, Peer from "./connect.contract"
 use GatherScreen from "./circles.contract"
 use bumps, Bump from "local/bump"
 use saves, Saving from "local/gallery"
@@ -39,6 +39,8 @@ routes nav:
     storyView "/stories/:id"
     find "/search"
     connect "/connect"
+    // An invite link, `kuddu://join/CODE`, arrives here.
+    join "/join" ?url: string = ""
   tab settings "/settings"
     rename "/settings/name"
     erasing "/settings/delete"
@@ -1353,6 +1355,8 @@ component App:
     startProblem = ""
     nav = push(nav, "/new")
   action follow(url: string):
+    if url.startsWith("/join"):
+      codeProblem = ""
     if url.startsWith("/chat/"):
       let tapped = url.slice(6, url.length)
       chats = chats.map(c => c.id == tapped ? c with { unread: 0 } : c)
@@ -1992,6 +1996,8 @@ component App:
                   for c in folders.filter(x => x.id == e.params.id) key=c.id:
                     for shot in album.filter(s => s.id == e.params.shot).slice(0, 1) key=shot.id:
                       ViewerScreen(album=album, start=shot.index, width=screen.width, height=screen.height, still=screen.prefersReducedMotion, save=savePhotos(c.title), leave=goBack)
+                elif e.name == "join":
+                  InviteScreen(link=searchParam(e, "url"), busy=pending(entered), problem=codeProblem, join=joinByCode, leave=goBack)
                 elif e.name == "connect":
                   ConnectScreen(phase=linkPhase, myPhoto=myPhoto, found=linkPeer, nearby=around, sensor=motion.ready, felt=feltTap, problem=linkProblem, circle=linkCircle, codeProblem=codeProblem, pick=pickPeer, offer=offerLink, accept=acceptLink, reject=rejectLink, hello=sayHello, join=joinByCode, leave=goBack)
                 elif e.name == "compose":

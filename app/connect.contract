@@ -178,3 +178,25 @@ component ConnectScreen(phase: string, myPhoto: string, found: Peer[1], nearby: 
                       Quiet(label="Done", key="connect-done", choose=leave)
                     else:
                       Quiet(label=(phase == "waiting" ? "Cancel" : phase == "asked" ? "Decline" : phase == "invited" ? "Not now" : "Not them"), key="connect-reject", choose=reject)
+
+// What an invite link opens. Nothing is joined until the button is tapped.
+component InviteScreen(link: string, busy: bool, problem: string, join: action(string), leave: action()):
+  derive code = link.startsWith("kuddu://join/") ? link.slice(13, link.length) : ""
+  action accept:
+    join(link)
+  view:
+    column width="100%" height="100%" box-sizing="border-box":
+      Header(title="Invite", leave=leave)
+      column flex=1 min-height=0 width="100%" box-sizing="border-box" align-items="center" justify-content="center" gap=8 padding="0 28px calc(28px + env(safe-area-inset-bottom)) 28px":
+        view width=88 height=88 border-radius=44 background-color="home.field" display="flex" align-items="center" justify-content="center":
+          Icon(d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M5 7a4 4 0 1 0 8 0a4 4 0 1 0 -8 0M19 8v6M22 11h-6", size=38, line=1.8)
+        text (code == "" ? "This link does not work" : "You're invited") testId="invite-title" margin-top=14 text-align="center" font-size=24 font-weight=700 color="home.ink"
+        text (code == "" ? "Ask for a new invite link." : "Join this community on Kuddu Chat.") text-align="center" font-size=14 color="home.note"
+        if code != "":
+          text code testId="invite-code" margin-top=14 padding="10px 22px" border-radius=16 background-color="home.field" font-size=22 font-weight=700 letter-spacing=5 color="home.ink"
+        column width="100%" align-items="stretch" gap=6 margin-top=26:
+          if problem != "":
+            Problem(message=problem)
+          if code != "":
+            Pill(label=(busy ? "Joining…" : "Join community"), key="invite-join", choose=accept, off=busy)
+          Quiet(label="Not now", key="invite-leave", choose=leave)

@@ -20,6 +20,7 @@ use rand::{Rng, rngs::OsRng};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::{Postgres, Transaction};
+use std::path::PathBuf;
 use uuid::Uuid;
 
 /// No `0`, `O`, `1`, `I` or `L`, which are mistaken for each other when typed.
@@ -65,6 +66,7 @@ pub fn routes() -> Router<AppState> {
         .route("/v1/conversations/{id}/invite/reset", post(reset))
         .route("/v1/join", post(join))
         .route("/j/{code}", get(page))
+        .route(APK_ROUTE, get(apk))
         .layer(DefaultBodyLimit::max(4096))
 }
 
@@ -250,19 +252,72 @@ async fn join(
     Ok(Json(json!({ "conversation_id": id })))
 }
 
+const APK_ROUTE: &str = "/get/kuddu-chat.apk";
+
+/// The Android app that this server offers to people who were invited, if `KUDDU_APK` names one.
+fn apk_file() -> Option<PathBuf> {
+    std::env::var_os("KUDDU_APK")
+        .map(PathBuf::from)
+        .filter(|path| path.is_file())
+}
+
+/// `code` has been through [`read_code`], so it is safe to put in the page.
+fn invitation(code: &str, offers_app: bool) -> String {
+    let get = if offers_app {
+        format!(
+            "<a class=get href='{APK_ROUTE}' download>Get the app for Android</a>\
+             <p class=note>Just installed it? Come back here and tap <b>Open in Kuddu Chat</b>.</p>"
+        )
+    } else {
+        "<p class=note>Don't have it yet? Ask the person who invited you for the app.</p>"
+            .to_owned()
+    };
+    format!(
+        "<!doctype html><html lang=en><meta charset=utf-8>\
+         <meta name=viewport content='width=device-width,initial-scale=1'>\
+         <meta name=color-scheme content='light dark'><title>Join on Kuddu Chat</title>\
+         <style>body{{font:16px/1.5 system-ui,sans-serif;text-align:center;margin:0;padding:64px 24px}}\
+         main{{max-width:340px;margin:auto}}h1{{font-size:28px;margin:0 0 4px}}\
+         a{{display:block;padding:14px;margin-top:14px;border-radius:28px;font-weight:600;text-decoration:none}}\
+         .open{{margin-top:32px;background:CanvasText;color:Canvas}}\
+         .get{{border:1.5px solid CanvasText;color:CanvasText}}\
+         .note{{font-size:14px;opacity:.65}}\
+         .code{{font-size:26px;font-weight:700;letter-spacing:6px;margin:0;user-select:all}}</style>\
+         <main><h1>You're invited</h1><p>Join a community on Kuddu Chat.</p>\
+         <a class=open href='kuddu://join/{code}'>Open in Kuddu Chat</a>{get}\
+         <p class=note style='margin-top:40px'>Invite code</p><p class=code>{code}</p></main></html>"
+    )
+}
+
 /// What a phone's camera opens from the QR picture. It names no community.
 async fn page(Path(typed): Path<String>) -> Response {
     let Some(code) = read_code(&typed) else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    Html(format!(
-        "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'>\
-         <title>Join on Kuddu Chat</title>\
-         <body style='font:18px sans-serif;text-align:center;padding:48px 24px'>\
-         <p>Your invite code</p><h1 style='letter-spacing:6px'>{code}</h1>\
-         <p>In Kuddu Chat, open <b>+</b>, then <b>Connect Nearby</b>, and enter this code.</p>"
-    ))
-    .into_response()
+    Html(invitation(&code, apk_file().is_some())).into_response()
+}
+
+async fn apk() -> Response {
+    let Some(path) = apk_file() else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    match tokio::task::spawn_blocking(move || std::fs::read(path)).await {
+        Ok(Ok(bytes)) => (
+            [
+                (
+                    header::CONTENT_TYPE,
+                    "application/vnd.android.package-archive",
+                ),
+                (
+                    header::CONTENT_DISPOSITION,
+                    "attachment; filename=\"kuddu-chat.apk\"",
+                ),
+            ],
+            bytes,
+        )
+            .into_response(),
+        _ => StatusCode::NOT_FOUND.into_response(),
+    }
 }
 
 #[cfg(test)]
@@ -277,6 +332,14 @@ mod tests {
         assert_eq!(read_code("https://chat.example.com/j/ABCD2345/"), code);
         assert_eq!(read_code("ABCD234"), None);
         assert_eq!(read_code("ABCD234O"), None);
+    }
+
+    #[test]
+    fn an_invitation_opens_the_app_and_offers_it_when_there_is_one() {
+        let with = invitation("ABCD2345", true);
+        assert!(with.contains("href='kuddu://join/ABCD2345'"));
+        assert!(with.contains(APK_ROUTE));
+        assert!(!invitation("ABCD2345", false).contains(APK_ROUTE));
     }
 
     #[test]
