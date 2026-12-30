@@ -1,0 +1,9 @@
+type Saving = {
+  done: number,
+  failed: number,
+  total: number,
+  running: bool,
+}
+
+module:
+  stream saves(job: string, urls: string, album: string): Saving latest-value

@@ -1,0 +1,4 @@
+# Caddy gets and renews the certificate itself, and passes WebSockets through.
+{$KUDDU_DOMAIN} {
+	reverse_proxy server:8787
+}

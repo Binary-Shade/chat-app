@@ -8,7 +8,7 @@ fs.read app:/tmp/picked`
 // A release build cannot keep a client between calls, so every call reads the token again.
 const api = "http://192.168.1.2:8787/v1"
 const empty = { id: "", name: "", email: "", error: "", photo: "", notify: true }
-const unreachable = "Could not reach Chater. Try again."
+const unreachable = "Could not reach Kuddu Chat. Try again."
 
 export async function account(operation: string, name: string, email: string, password: string) {
   try {
@@ -61,6 +61,8 @@ type Saved = {
   reply_to?: { id: string, sender_id: string, sender_name: string, text: string, photo: boolean, deleted?: boolean } | null
   edited?: boolean
   deleted?: boolean
+  // Set for a line about the community, with whom it is about.
+  notice?: string | null, about_id?: string | null, about_name?: string | null
 }
 type Summary = {
   id: string, kind: string, title: string, peer_id: string | null, last_sequence: number,
@@ -68,6 +70,12 @@ type Summary = {
   peer_email?: string | null, avatar_key?: string | null, member_count: number, online?: boolean
   // The last sequence I cleared from this chat.
   cleared?: number
+  // A community's own.
+  about?: string, admin_id?: string | null, creator_id?: string | null, creator_name?: string | null, created_at?: number
+  // Of a direct chat: their account was deleted, or I blocked them.
+  gone?: boolean, blocked?: boolean
+  // A community's end, and whether it has passed.
+  ends_at?: number | null, ended?: boolean
 }
 
 // A signed-in request. With a body and no method it is a POST.
@@ -190,10 +198,47 @@ export async function reactionList() {
   }
 }
 
+// What happened in a community, in words. `text` holds the new name when that changed.
+function noticeLine(m: Saved, me: string): string {
+  const who = m.sender_id === me ? "You" : m.sender_name
+  const whom = m.about_id === me ? "you" : m.about_name ?? "someone"
+  switch (m.notice) {
+    case "created": return who + " created the community"
+    case "added": return who + " added " + whom
+    case "removed": return who + " removed " + whom
+    case "left": return who + " left"
+    case "joined": return who + " joined"
+    case "ends": return who + " changed the end date"
+    case "closed": return who + " closed the community"
+    case "admin": return m.about_id === me ? "You are now the admin" : (m.about_name ?? "Someone") + " is now the admin"
+    case "name": return who + " named the community “" + m.text + "”"
+    case "about": return who + " changed the description"
+    case "photo": return who + " changed the picture"
+    default: return ""
+  }
+}
+
+function founded(c: Summary, me: string, offset: number): string {
+  if (c.kind !== "group" || !c.created_at) return ""
+  const by = c.creator_id === me ? "you" : c.creator_name
+  return (by ? "Created by " + by + " · " : "Created ") + date(dayOf(c.created_at, offset))
+}
+
+const KEPT_DAYS = 7
+
+function ending(c: Summary, offset: number, now: number): string {
+  if (!c.ends_at) return ""
+  if (c.ended) return "This community has ended"
+  const day = dayOf(c.ends_at, offset)
+  const today = dayOf(now, offset)
+  const when = day <= today ? "today" : day === today + 1 ? "tomorrow" : date(day)
+  return "Ends " + when + " at " + clock(c.ends_at, offset)
+}
+
 function toChat(c: Summary, me: string, open: string, offset: number, now: number) {
   const last = c.last_message
   const group = c.kind === "group"
-  const from = last && group && last.sender_id !== me ? last.sender_name + ": " : ""
+  const from = last && group && !last.notice && last.sender_id !== me ? last.sender_name + ": " : ""
   let time = ""
   if (last) {
     const day = dayOf(last.sent_at, offset)
@@ -204,10 +249,16 @@ function toChat(c: Summary, me: string, open: string, offset: number, now: numbe
   }
   return {
     id: c.id, name: c.title, short: c.title.split(" ")[0], photo: photo(c.avatar_key, c.peer_id ?? c.id),
-    preview: last ? (from + (last.deleted ? "Message deleted" : last.text || (last.media ? "📷 Photo" : ""))).slice(0, 120) : "No messages yet", time,
+    preview: last ? (from + (last.notice ? noticeLine(last, me) : last.deleted ? "Message deleted" : last.text || (last.media ? "📷 Photo" : ""))).slice(0, 120) : "No messages yet", time,
     unread: c.id === open ? 0 : c.unread_count, online: c.online === true, typing: false, group,
     peer: c.peer_id ?? "", email: c.peer_email ?? "", members: c.member_count,
-    status: last && last.sender_id === me ? last.status : ""
+    status: last && !last.notice && last.sender_id === me ? last.status : "",
+    about: c.about ?? "", admin: c.admin_id ?? "", founded: founded(c, me, offset),
+    gone: c.gone === true, blocked: c.blocked === true,
+    ends: ending(c, offset, now), ended: c.ended === true,
+    // The server deletes an ended community after `KEPT_DAYS`.
+    deletes: c.ends_at ? date(dayOf(c.ends_at + KEPT_DAYS * DAY, offset)) : "",
+    seq: c.last_sequence
   }
 }
 
@@ -230,14 +281,15 @@ function toMessages(saved: Saved[], chat: Summary, me: string, names: string[], 
     previous = day
     const mine = m.sender_id === me
     const ask = !mine && chat.kind === "direct" ? request_for_permission.exec(m.text) : null
-    const body = ask ? m.text.slice(0, ask.index) : m.text
+    const notice = m.notice ? noticeLine(m, me) : ""
+    const body = notice ? "" : ask ? m.text.slice(0, ask.index) : m.text
     return {
       // My own messages keep the ID made on this phone, so a sent one does not jump.
-      id: mine ? m.client_id : m.id, chat: chat.id, body, mine,
+      id: mine && !notice ? m.client_id : m.id, chat: chat.id, body, mine, notice,
       ask: ask?.[1] ?? "", verdict: ask ? verdicts.get(ask[1]) ?? "" : "",
       sender: chat.kind === "group" && !mine ? m.sender_name : "",
-      time: clock(m.sent_at, offset), day: dayLabel(day, today), newDay, status: mine ? m.status : "",
-      parts: tagged(body, names), server: m.id, tallies: tally(m.reactions, me),
+      time: clock(m.sent_at, offset), day: dayLabel(day, today), newDay, status: mine && !notice ? m.status : "",
+      parts: tagged(body, names), server: notice ? "" : m.id, tallies: tally(m.reactions, me),
       media: m.media ? mediaUrl(m.media.id) : "", tall: m.media ? shownHeight(m.media) : 0,
       quoteId: m.reply_to?.id ?? "",
       quoteName: !m.reply_to ? "" : m.reply_to.sender_id === me ? "You" : m.reply_to.sender_name,
@@ -376,8 +428,37 @@ async function chatFrom(me: string, path: string, body: object, offset: number, 
   }
 }
 
-export async function createGroup(me: string, name: string, ids: string[], offset: number, now: number) {
-  return chatFrom(me, "/conversations/group", { name, member_ids: ids }, offset, now)
+export async function createGroup(me: string, name: string, ids: string[], hours: number, offset: number, now: number) {
+  return chatFrom(me, "/conversations/group", { name, member_ids: ids, lasts_hours: hours }, offset, now)
+}
+
+export async function setCommunityEnd(chat: string, hours: number) {
+  return done(`/conversations/${chat}`, "PATCH", { lasts_hours: hours })
+}
+
+// The code that opens a community, and its link as a QR picture. `renew` replaces the code.
+export async function inviteCode(chat: string, renew: boolean) {
+  const failed = (error: string) => ({ chat, code: "", link: "", qr: "", error })
+  try {
+    const reply = renew
+      ? await request(`/conversations/${chat}/invite/reset`, {})
+      : await request(`/conversations/${chat}/invite`)
+    if (reply.status !== 200) return failed(reply.data?.message ?? unreachable)
+    const { code, link, qr } = reply.data
+    return { chat, code, link, qr, error: "" }
+  } catch {
+    return failed(unreachable)
+  }
+}
+
+export async function joinCommunity(code: string) {
+  try {
+    const reply = await request("/join", { code })
+    const ok = reply.status === 200
+    return { ok, chat: ok ? reply.data.conversation_id : "", error: ok ? "" : reply.data?.message ?? unreachable }
+  } catch {
+    return { ok: false, chat: "", error: unreachable }
+  }
 }
 
 function toContact(p: any) {
@@ -431,6 +512,21 @@ export async function saveContact(me: string, name: string, email: string, offse
   return chatFrom(me, "/conversations/direct", { email }, offset, now)
 }
 
+export async function setBlocked(person: string, blocked: boolean) {
+  return done("/blocks/" + person, blocked ? "PUT" : "DELETE")
+}
+
+// About one message when it is named, otherwise about the person.
+export async function report(person: string, message: string, reason: string) {
+  return done("/reports", "POST", message ? { message_id: message, reason } : { user_id: person, reason })
+}
+
+export async function deleteAccount(password: string) {
+  const result = await done("/me", "DELETE", { password })
+  if (result.ok) await remove("auth.token")
+  return result
+}
+
 export async function removeContact(id: string) {
   return done("/contacts/" + id, "DELETE")
 }
@@ -443,6 +539,33 @@ export async function groupMembers(chat: string, me: string) {
   } catch {
     return { chat, members: [] }
   }
+}
+
+export async function editCommunity(chat: string, name: string, about: string) {
+  return done(`/conversations/${chat}`, "PATCH", { name, about })
+}
+
+export async function setCommunityPicture(chat: string, path: string, kind: string) {
+  try {
+    const sent = await upload(path, kind)
+    if (!sent.id) return { ok: false, error: sent.error }
+    return done(`/conversations/${chat}`, "PATCH", { photo_id: sent.id })
+  } catch {
+    return { ok: false, error: unreachable }
+  }
+}
+
+export async function addMembers(chat: string, ids: string[]) {
+  return done(`/conversations/${chat}/members`, "POST", { member_ids: ids })
+}
+
+// Removing myself is leaving.
+export async function removeMember(chat: string, user: string) {
+  return done(`/conversations/${chat}/members/${user}`, "DELETE")
+}
+
+export async function makeAdmin(chat: string, user: string) {
+  return done(`/conversations/${chat}/admin`, "PUT", { user_id: user })
 }
 
 // An empty argument leaves that setting as it is.
@@ -479,16 +602,18 @@ function toPeer(p: any, id: string, order: number) {
 }
 
 // Opening also renews the 30-second lease.
-export async function connectOpen() {
+// An admin adding people names the community, and whoever taps them is invited into it.
+export async function connectOpen(circle: string) {
   const failed = { ok: false, nearby: [], requests: [] }
   try {
-    const reply = await request("/connect/open", {})
+    const reply = await request("/connect/open" + (circle ? "?circle=" + circle : ""), {})
     if (reply.status !== 200) return failed
     return {
       ok: true,
       nearby: reply.data.nearby.slice(0, 8).map((p: any, i: number) => toPeer(p, p.id, i)),
       requests: reply.data.requests.slice(0, 8).map((r: any) => (
-        { id: r.request_id, incoming: r.incoming, peer: toPeer(r, r.user_id, 0) }))
+        { id: r.request_id, incoming: r.incoming, peer: toPeer(r, r.user_id, 0),
+          circle: r.circle ?? "", community: r.circle_id ?? "" }))
     }
   } catch {
     return failed
@@ -512,7 +637,7 @@ export async function connectAsk(user: string) {
     const reply = await request("/connect/requests", { user_id: user })
     const ok = reply.status === 200
     return {
-      ok, id: ok ? reply.data.request_id : "", pending: reply.status === 409,
+      ok, id: ok ? reply.data.request_id : "", pending: reply.status === 409 && reply.data?.error !== "member",
       error: ok ? "" : reply.data?.message ?? unreachable
     }
   } catch {
@@ -560,4 +685,123 @@ export async function savePush(token: string) {
 // The name I know a saved contact by.
 export async function renameContact(email: string, name: string) {
   return done("/contacts", "POST", { email, name })
+}
+
+// The photo wall: the pictures newest first, and the same ones laid out as a mosaic under each
+// day, for everyone and for each person who added some. Places are in twelfths of the width.
+type Shot = {
+  id: string, url: string, by: string, byId: string, face: string, when: string, index: number,
+  x: number, y: number, w: number, h: number
+}
+type Block = { key: string, by: string, kind: string, day: string, order: number, tall: number, shots: Shot[] }
+type Giver = { id: string, name: string, photo: string, count: number }
+
+// Each picture's left, top, width and height.
+const patterns = new Map<string, number[][]>([
+  ["solo", [[0, 0, 12, 9]]],
+  ["duo", [[0, 0, 6, 7], [6, 0, 6, 7]]],
+  ["feature", [[0, 0, 8, 8], [8, 0, 4, 4], [8, 4, 4, 4]]],
+  ["trio", [[0, 0, 4, 5], [4, 0, 4, 5], [8, 0, 4, 5]]],
+  ["mirrored", [[0, 0, 4, 4], [0, 4, 4, 4], [4, 0, 8, 8]]]
+])
+const turns = ["feature", "trio", "mirrored", "duo"]
+
+function arrange(shots: Shot[], days: string[], by: string, blocks: Block[]) {
+  let turn = 0
+  let order = 0
+  let start = 0
+  while (start < shots.length) {
+    const day = days[+shots[+start].index]
+    let end = start
+    while (end < shots.length && days[+shots[+end].index] === day) end++
+    blocks.push({ key: by + "-" + day, by, kind: "day", day, order, tall: 0, shots: [] })
+    let at = start
+    while (at < end) {
+      const left = end - at
+      // No photo is left alone under a row of others when two rows of two would do.
+      let kind = left === 1 ? "solo" : left === 2 || left === 4 ? "duo" : turns[+(turn % turns.length)]
+      if (kind === "duo" && left === 3) kind = "feature"
+      const places = patterns.get(kind) ?? []
+      blocks.push({
+        key: by + "-" + shots[+at].id, by, kind, day: "", order: order++,
+        tall: Math.max(...places.map(p => p[1] + p[3])),
+        shots: places.map((p, i) => ({ ...shots[+(at + i)], x: p[0], y: p[1], w: p[2], h: p[3] }))
+      })
+      at += places.length
+      turn++
+    }
+    start = end
+  }
+}
+
+export async function circlePhotos(chat: string, me: string, offset: number, now: number) {
+  const failed = { chat, ok: false, count: 0, shots: [] as Shot[], blocks: [] as Block[], people: [] as Giver[] }
+  try {
+    const reply = await request(`/conversations/${chat}/photos`)
+    if (reply.status !== 200) return failed
+    const today = dayOf(now, offset)
+    const days: string[] = []
+    const people: Giver[] = []
+    const shots: Shot[] = reply.data.photos.slice(0, 500).map((p: any, index: number) => {
+      const label = dayLabel(dayOf(p.sent_at, offset), today)
+      const by = p.sender_id === me ? "You" : p.sender_name
+      const face = photo(p.sender_avatar, p.sender_id)
+      days.push(label)
+      const giver = people.find(x => x.id === p.sender_id)
+      if (giver) giver.count++
+      else people.push({ id: p.sender_id, name: by.split(" ")[0], photo: face, count: 1 })
+      return {
+        id: p.id, url: mediaUrl(p.media.id), by, byId: p.sender_id, face,
+        when: label + " · " + clock(p.sent_at, offset), index, x: 0, y: 0, w: 0, h: 0
+      }
+    })
+    const blocks: Block[] = []
+    arrange(shots, days, "", blocks)
+    if (people.length > 1) {
+      for (const giver of people.slice(0, 32)) arrange(shots.filter(s => s.byId === giver.id), days, giver.id, blocks)
+    }
+    return { chat, ok: true, count: shots.length, shots, blocks: blocks.slice(0, 900), people: people.slice(0, 32) }
+  } catch {
+    return failed
+  }
+}
+
+export async function circleRecap(chat: string) {
+  const failed = { chat, ok: false, days: 0, members: 0, messages: 0, photos: 0, people: [] as object[] }
+  try {
+    const reply = await request(`/conversations/${chat}/recap`)
+    if (reply.status !== 200) return failed
+    const r = reply.data
+    return {
+      chat, ok: true, days: r.days, members: r.members, messages: r.messages, photos: r.photos,
+      people: r.people.slice(0, 128).map((p: any) => ({
+        id: p.id, name: p.name, short: p.name.split(" ")[0], email: p.email, photo: photo(p.avatar_key, p.id), saved: p.saved
+      }))
+    }
+  } catch {
+    return failed
+  }
+}
+
+export async function closeCircle(chat: string) {
+  return done(`/conversations/${chat}/close`, "POST", {})
+}
+
+// Saves the chosen members as contacts. `chosen` is their IDs, comma-separated.
+export async function keepPeople(chat: string, chosen: string) {
+  const ids = chosen.split(",").filter(Boolean)
+  try {
+    const reply = await request(`/conversations/${chat}/recap`)
+    if (reply.status !== 200) return { ok: false, count: 0, error: unreachable }
+    let count = 0
+    for (const p of reply.data.people) {
+      if (!ids.includes(p.id) || p.saved) continue
+      const saved = await done("/contacts", "POST", { email: p.email, name: p.name })
+      if (!saved.ok) return { ok: false, count, error: saved.error }
+      count += 1
+    }
+    return { ok: true, count, error: "" }
+  } catch {
+    return { ok: false, count: 0, error: unreachable }
+  }
 }

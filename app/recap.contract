@@ -1,0 +1,227 @@
+// The story a community ends with: who came, what was shared, whom to keep, and goodbye.
+use Press, Icon, Pill from "./ui.contract"
+use Gathering from "./circles.contract"
+use Contact from "./screens.contract"
+use Shot from "./wall.contract"
+
+// Someone in the community I could keep as a contact.
+type Person = {
+  id: string,
+  name: string,
+  short: string,
+  email: string,
+  photo: string,
+  saved: bool,
+}
+
+type Recap = {
+  chat: string,
+  ok: bool,
+  days: number,
+  members: number,
+  messages: number,
+  photos: number,
+  people: Person[128],
+}
+
+type Kept = {
+  ok: bool,
+  count: number,
+  error: string,
+}
+
+keyframes cardIn:
+  from opacity=0 translate="0px 26px"
+  to opacity=1 translate="0px 0px"
+
+keyframes popUp:
+  from opacity=0 scale=0.4
+  to opacity=1 scale=1
+
+keyframes fill:
+  from scale="0 1"
+  to scale="1 1"
+
+keyframes fromLeft:
+  from opacity=0 translate="-140px 60px" rotate="-30deg" scale=1.5
+  to opacity=1 translate="0px 0px" rotate="-5deg" scale=1
+
+keyframes fromRight:
+  from opacity=0 translate="140px 60px" rotate="30deg" scale=1.5
+  to opacity=1 translate="0px 0px" rotate="5deg" scale=1
+
+keyframes fromBelow:
+  from opacity=0 translate="0px 160px" scale=1.5
+  to opacity=1 translate="0px 0px" scale=1
+
+keyframes dropIn:
+  from opacity=0 translate="0px -130px" scale=1.3
+  to opacity=1 translate="0px 0px" scale=1
+
+keyframes foldAway:
+  0% opacity=1 scale=1 rotate="0deg"
+  30% opacity=1 scale=1.08 rotate="-4deg"
+  100% opacity=0.25 scale=0.55 rotate="14deg"
+
+// One story bar: full, filling, or waiting.
+component Bar(state: number, still: bool):
+  view:
+    view flex=1 height=3 border-radius=2 overflow="hidden" background-color="home.picked":
+      if state == 2:
+        view width="100%" height=3 background-color="home.ink"
+      elif state == 1:
+        view width="100%" height=3 background-color="home.ink" transform-origin="left center" animation=(still ? "none" : "fill 6000ms linear both")
+
+component Stat(value: number, label: string, delay: string, still: bool):
+  view:
+    column align-items="center" animation=(still ? "none" : delay):
+      text `${value}` font-size=56 font-weight=700 line-height=1.1 color="home.ink"
+      text label font-size=15 color="home.note"
+
+component Print(url: string, move: string, still: bool):
+  view:
+    view width=104 height=128 padding=5 box-sizing="border-box" border-radius=10 background-color="home.raised" box-shadow="0 6px 18px #00000026" animation=(still ? "none" : move):
+      image url alt="" width=94 height=118 border-radius=6 object-fit="cover"
+
+component Face(person: Person, chosen: bool, still: bool, toggle: action(string)):
+  derive ringed = chosen || person.saved
+  view:
+    button press=toggle(person.id) testId=`keep-${person.id}` aria-label=person.name aria-pressed=ringed disabled=person.saved appearance="none" width="33.3%" padding="8px 0" border="none" background-color="transparent" display="flex" flex-direction="column" align-items="center" gap=6:
+      view position="relative" width=84 height=84 scale=(chosen ? 1.08 : 1) transition="scale 180ms cubic-bezier(0.2, 1.8, 0.35, 1)":
+        image person.photo alt="" width=84 height=84 box-sizing="border-box" border-radius=42 border-width=(ringed ? 4 : 0) border-style="solid" border-color=(person.saved ? "home.picked" : "badge.fill") object-fit="cover"
+        if ringed:
+          row position="absolute" right=0 bottom=0 width=26 height=26 border-radius=13 box-sizing="border-box" border-width=2 border-style="solid" border-color="home.page" background-color=(person.saved ? "home.picked" : "badge.fill") align-items="center" justify-content="center" animation=(still ? "none" : "popUp 260ms cubic-bezier(0.2, 1.8, 0.35, 1) both"):
+            Icon(d="M20 6L9 17l-5-5", ink=(person.saved ? "home.ink" : "badge.ink"), size=13, line=3)
+      text person.short font-size=13 font-weight=600 color="home.ink" white-space="nowrap" overflow="hidden" text-overflow="ellipsis" max-width=100
+      if person.saved:
+        text "In contacts" margin-top=-4 font-size=11 color="home.time"
+
+component RecapScreen(
+  name: string,
+  photo: string,
+  members: Contact[128],
+  // Empty until the server has answered.
+  recap: Recap[1],
+  // The newest pictures, for the collage.
+  shots: Shot[500],
+  // The day it is deleted.
+  deletes: string,
+  kept: Kept[1],
+  keeping: bool,
+  still: bool,
+  // Which card is up, and the way to the next and the one before.
+  card: number,
+  next: action(),
+  previous: action(),
+  again: action(),
+  saveAll: action(string),
+  keep: action(string),
+  leave: action(),
+  finish: action()
+):
+  state chosen: string[128] = []
+  derive loaded = recap.filter(r => r.ok).length > 0
+  derive failed = recap.filter(r => !r.ok).length > 0
+  derive people = match recap.at(0) { case some(r) => r.people, case none => [] }
+  derive fresh = people.filter(p => !p.saved)
+  derive faces = people.filter(p => chosen.includes(p.id))
+
+  action toggle(id: string):
+    chosen = chosen.includes(id) ? chosen.filter(x => x != id) : chosen.concat([id]).slice(0, 128)
+  action everyone:
+    chosen = fresh.map(p => p.id)
+  action settle:
+    if chosen.length > 0:
+      keep(chosen.join(","))
+    next()
+  action saveEvery:
+    saveAll(shots.map(s => s.url).join("\n"))
+
+  view:
+    column width="100%" height="100%" box-sizing="border-box" position="relative":
+      row gap=5 padding="10px 14px 0 14px" flex-shrink=0:
+        for i in range(4) key=i:
+          for now in [card > i ? 2 : card == i ? 1 : 0] key=now:
+            Bar(state=now, still=still)
+      row align-items="center" padding="6px 10px 0 6px" flex-shrink=0:
+        button id="back" class=Press press=previous testId="back" aria-label="Back" appearance="none" width=48 height=48 padding=0 border="none" background-color="transparent" display="flex" align-items="center" justify-content="center":
+          image "symbol:back" aria-hidden="true" font-size=24 color="home.icon"
+        text name flex=1 min-width=0 font-size=15 font-weight=700 color="home.ink" white-space="nowrap" overflow="hidden" text-overflow="ellipsis"
+        button class=Press press=leave testId="recap-close" aria-label="Close recap" appearance="none" width=44 height=44 padding=0 border="none" background-color="transparent" display="flex" align-items="center" justify-content="center":
+          Icon(d="M18 6L6 18M6 6l12 12", size=20, line=2)
+      if !loaded:
+        column flex=1 min-height=0 align-items="center" justify-content="center" gap=12 padding="0 24px":
+          if failed:
+            text "Couldn't load the recap." testId="recap-failed" font-size=15 color="home.note"
+            Pill(label="Try again", key="recap-again", choose=again)
+          else:
+            text "Gathering it up…" testId="recap-busy" role="status" font-size=13 color="home.note"
+      elif card == 0:
+        button press=next testId="recap-next" aria-label="Next" appearance="none" flex=1 min-height=0 width="100%" box-sizing="border-box" padding="0 24px 40px 24px" border="none" background-color="transparent" display="flex" flex-direction="column" align-items="center" justify-content="center" gap=10:
+          Gathering(photo=photo, members=members)
+          text "That was a good one" testId="recap-title" margin-top=12 text-align="center" font-size=28 font-weight=700 line-height=1.2 color="home.ink" animation=(still ? "none" : "cardIn 500ms ease-out 500ms both")
+          text name text-align="center" font-size=17 color="home.note" animation=(still ? "none" : "cardIn 500ms ease-out 700ms both")
+      elif card == 1:
+        button press=next testId="recap-next" aria-label="Next" appearance="none" flex=1 min-height=0 width="100%" box-sizing="border-box" padding="0 24px 40px 24px" border="none" background-color="transparent" display="flex" flex-direction="column" align-items="center" justify-content="center" gap=18:
+          for r in recap key=r.chat:
+            column testId="recap-numbers" align-items="center" gap=18:
+              Stat(value=r.days, label=(r.days == 1 ? "day together" : "days together"), delay="cardIn 420ms ease-out both", still=still)
+              Stat(value=r.members, label=(r.members == 1 ? "person" : "people"), delay="cardIn 420ms ease-out 200ms both", still=still)
+              Stat(value=r.messages, label=(r.messages == 1 ? "message" : "messages"), delay="cardIn 420ms ease-out 400ms both", still=still)
+              Stat(value=r.photos, label=(r.photos == 1 ? "photo" : "photos"), delay="cardIn 420ms ease-out 600ms both", still=still)
+      elif card == 2:
+        column flex=1 min-height=0 align-items="center" justify-content="center" gap=16 padding="0 18px calc(18px + env(safe-area-inset-bottom)) 18px":
+          button press=next testId="recap-next" aria-label="Next" appearance="none" flex=1 min-height=0 width="100%" padding=0 border="none" background-color="transparent" display="flex" flex-direction="column" align-items="center" justify-content="center" gap=12:
+            if shots.length == 0:
+              text "No photos this time" testId="recap-no-photos" font-size=19 font-weight=700 color="home.ink"
+            else:
+              row gap=8 justify-content="center":
+                for s in shots.slice(0, 3) key=s.id:
+                  Print(url=s.url, move="fromLeft 700ms cubic-bezier(0.2, 1.15, 0.35, 1) both", still=still)
+              row gap=8 justify-content="center":
+                for s in shots.slice(3, 6) key=s.id:
+                  Print(url=s.url, move="fromRight 700ms cubic-bezier(0.2, 1.15, 0.35, 1) 250ms both", still=still)
+              row gap=8 justify-content="center":
+                for s in shots.slice(6, 9) key=s.id:
+                  Print(url=s.url, move="fromBelow 700ms cubic-bezier(0.2, 1.15, 0.35, 1) 500ms both", still=still)
+              text "Take them home" margin-top=10 font-size=22 font-weight=700 color="home.ink"
+          column width="100%" gap=8 flex-shrink=0:
+            if shots.length > 0:
+              Pill(label=`Save all ${shots.length} photos`, key="recap-save", choose=saveEvery)
+            button class=Press press=next testId="recap-continue" appearance="none" width="100%" height=44 padding=0 border="none" background-color="transparent":
+              text "Continue" font-size=15 font-weight=700 color="home.ink"
+      elif card == 3:
+        column flex=1 min-height=0 width="100%":
+          text "Who do you want to keep?" role="heading" aria-level=2 padding="10px 24px 2px 24px" text-align="center" font-size=24 font-weight=700 line-height=1.25 color="home.ink"
+          text "Kept people go to your contacts. They aren't told who you skip." padding="0 32px 10px 32px" text-align="center" font-size=13 line-height=1.4 color="home.note"
+          if people.length == 0:
+            column flex=1 min-height=0 align-items="center" justify-content="center":
+              text "Nobody else to keep." testId="keep-nobody" font-size=15 color="home.note"
+          else:
+            scroll flex=1 min-height=0 width="100%":
+              row flex-wrap="wrap" width="100%" padding="0 8px" box-sizing="border-box":
+                for p in people key=p.id:
+                  Face(person=p, chosen=chosen.includes(p.id), still=still, toggle=toggle)
+          column gap=6 padding="8px 18px calc(14px + env(safe-area-inset-bottom)) 18px" flex-shrink=0:
+            Pill(label=(chosen.length == 0 ? "Done" : `Keep ${chosen.length}`), key="recap-keep", choose=settle)
+            if chosen.length < fresh.length:
+              button class=Press press=everyone testId="keep-all" appearance="none" width="100%" height=44 padding=0 border="none" background-color="transparent":
+                text "Keep everyone" font-size=15 font-weight=700 color="home.ink"
+      else:
+        column flex=1 min-height=0 align-items="center" justify-content="center" gap=14 padding="0 24px calc(18px + env(safe-area-inset-bottom)) 24px":
+          view width=132 height=132 animation=(still ? "none" : "foldAway 1600ms ease-in-out 900ms both"):
+            image photo alt="" width=132 height=132 border-radius=66 object-fit="cover"
+          if faces.length > 0:
+            row justify-content="center" flex-wrap="wrap" gap=6:
+              for p in faces.slice(0, 8) key=p.id:
+                view animation=(still ? "none" : "dropIn 700ms cubic-bezier(0.2, 1.35, 0.35, 1) both"):
+                  image p.photo alt=p.name testId=`kept-${p.id}` width=48 height=48 border-radius=24 object-fit="cover"
+          text "Until next time" testId="recap-bye" text-align="center" font-size=28 font-weight=700 color="home.ink"
+          if keeping:
+            text "Saving your contacts…" testId="recap-keeping" role="status" font-size=15 color="home.note"
+          for k in kept key=k.count:
+            text (k.ok ? (k.count == 1 ? "1 new contact" : `${k.count} new contacts`) : k.error) testId="recap-kept" font-size=15 color=(k.ok ? "home.note" : "text.danger")
+          if deletes != "":
+            text `Everything here is deleted on ${deletes}. Save what you want before then.` testId="recap-deletes" text-align="center" font-size=13 line-height=1.45 color="home.time"
+          view width="100%" margin-top=10:
+            Pill(label="Done", key="recap-done", choose=finish)

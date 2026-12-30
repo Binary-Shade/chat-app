@@ -20,8 +20,8 @@ component AuthScreen(signup: bool, busy: bool, error: string, submit: action(str
   view:
     scroll width="100%" height="100%":
       column width="100%" min-height="100%" box-sizing="border-box" justify-content="center" gap=12 padding="24px 24px calc(24px + env(safe-area-inset-bottom)) 24px":
-        text (signup ? "Create account" : "Chater") testId="auth-title" role="heading" aria-level=1 font-size=30 font-weight=700 color="home.ink"
-        text (signup ? "Join Chater with your email." : "Sign in to see your chats.") font-size=15 color="home.note" margin-bottom=16
+        text (signup ? "Create account" : "Kuddu Chat") testId="auth-title" role="heading" aria-level=1 font-size=30 font-weight=700 color="home.ink"
+        text (signup ? "Join Kuddu Chat with your email." : "Sign in to see your chats.") font-size=15 color="home.note" margin-bottom=16
         if signup:
           input class=Field value=name input=editName maxlength=40 placeholder="Your name" aria-label="Your name" testId="auth-name"
         input class=Field type="text" inputmode="email" value=email input=editEmail maxlength=80 placeholder="Email" aria-label="Email" testId="auth-email"

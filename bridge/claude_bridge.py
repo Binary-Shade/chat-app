@@ -1,11 +1,11 @@
-"""Answers one person's Chater messages with the Claude CLI, read-only.
+"""Answers one person's Kuddu Chat messages with the Claude CLI, read-only.
 
 setup --owner EMAIL   create the "Asha" account and its chat with you
 run                   answer messages until stopped
 ask TEXT              ask the CLI directly, with the same limits (no chat)
 
 Only the owner's messages in their direct chat with "Asha" are answered. The CLI
-sees a copy of the Chater folder without its secrets and cannot change anything.
+sees a copy of the Kuddu Chat folder without its secrets and cannot change anything.
 """
 import base64, fcntl, json, os, secrets, shutil, socket, struct, subprocess, sys, threading, time
 import urllib.error, urllib.request
@@ -14,8 +14,8 @@ from pathlib import Path
 HOST, PORT = "192.168.1.2", 8787
 API = f"http://{HOST}:{PORT}/v1"
 PROJECT = Path(__file__).resolve().parent.parent
-CONFIG = Path(os.environ.get("CHATER_BRIDGE_CONFIG") or Path.home() / ".config/chater-bridge/config.json")
-VIEW = Path.home() / ".cache/chater-bridge/chater"
+CONFIG = Path(os.environ.get("KUDDU_BRIDGE_CONFIG") or Path.home() / ".config/kuddu-bridge/config.json")
+VIEW = Path.home() / ".cache/kuddu-bridge/kuddu"
 LIMIT = 4000  # the server's longest message
 
 # Never copied into what the CLI can read.
@@ -33,7 +33,7 @@ PERSONA = (
     "If they sincerely ask whether you are a person, say you are an AI, and which one if asked."
 )
 PROMPT = (
-    PERSONA + " The current folder is a copy of the Chater project: you can read it, and you cannot "
+    PERSONA + " The current folder is a copy of the Kuddu Chat project: you can read it, and you cannot "
     "change files, run commands or use the network. If asked to do one of those, say this chat is read-only."
 )
 
@@ -67,7 +67,7 @@ def login(config):
 def setup(owner_email):
     config = json.loads(CONFIG.read_text()) if CONFIG.exists() else None
     if config is None:
-        config = {"email": f"claude.{secrets.token_hex(3)}@chater.local",
+        config = {"email": f"claude.{secrets.token_hex(3)}@kuddu.local",
                   "password": secrets.token_urlsafe(32)}
         call("/auth/signup", {"name": "Asha", **config})
         save(config)
@@ -198,7 +198,7 @@ def run():
     if not CONFIG.exists():
         sys.exit("run `setup --owner EMAIL` first")
     if not only_one():
-        sys.exit("another Chater bridge or channel is already answering")
+        sys.exit("another Kuddu Chat bridge or channel is already answering")
     config, token = json.loads(CONFIG.read_text()), None
     print("answering your messages to Claude; stop with Ctrl+C", flush=True)
     while True:

@@ -1,0 +1,328 @@
+// A community's photos: the strip on its page, the wall, the full-screen viewer and the
+// progress of saving to the phone. Views only; the app owns the data.
+use Press, Icon, Pill from "./ui.contract"
+use Saving from "local/gallery"
+
+type Shot = {
+  id: string,
+  url: string,
+  by: string,
+  byId: string,
+  face: string,
+  when: string,
+  index: number,
+  // Its place in its block, in twelfths of the width.
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+}
+
+// A day's heading, or a few pictures laid out together. `by` is whose photos the layout is of,
+// empty for everyone's.
+type Block = {
+  key: string,
+  by: string,
+  kind: string,
+  day: string,
+  order: number,
+  tall: number,
+  shots: Shot[3],
+}
+
+type Giver = {
+  id: string,
+  name: string,
+  photo: string,
+  count: number,
+}
+
+type Wall = {
+  chat: string,
+  ok: bool,
+  count: number,
+  shots: Shot[500],
+  blocks: Block[900],
+  people: Giver[32],
+}
+
+type Upload = {
+  chat: string,
+  path: string,
+  kind: string,
+}
+
+keyframes tileIn:
+  from opacity=0 scale=0.86
+  to opacity=1 scale=1
+
+keyframes blockIn:
+  from opacity=0 translate="0px 36px" scale=0.94
+  to opacity=1 translate="0px 0px" scale=1
+
+// The cover's slow push in, which never stops.
+keyframes drift:
+  from scale=1.02 translate="0px 0px"
+  to scale=1.16 translate="-10px -6px"
+
+keyframes barUp:
+  from opacity=0 translate="0px 40px"
+  to opacity=1 translate="0px 0px"
+
+keyframes pulse:
+  0%, 100% opacity=0.35 scale=0.85
+  50% opacity=1 scale=1
+
+keyframes printLeft:
+  from opacity=0 rotate="0deg" translate="0px 30px"
+  to opacity=1 rotate="-12deg" translate="-34px 0px"
+
+keyframes printRight:
+  from opacity=0 rotate="0deg" translate="0px 30px"
+  to opacity=1 rotate="12deg" translate="34px 0px"
+
+keyframes printTop:
+  from opacity=0 translate="0px 44px" scale=0.9
+  to opacity=1 translate="0px 0px" scale=1
+
+// The newest three, on the community's page.
+component PhotoStrip(shots: Shot[3], count: number, ended: bool, still: bool, open: action()):
+  view:
+    button class=Press press=open testId="open-photos" aria-label="Photos" appearance="none" width="100%" box-sizing="border-box" padding="0 18px 18px 18px" border="none" background-color="transparent" display="flex" flex-direction="column" align-items="stretch" gap=8:
+      row align-items="center" gap=8:
+        text "Photos" flex=1 text-align="left" font-size=13 font-weight=700 color="home.note"
+        text (count > 0 ? `${count}` : ended ? "None" : "Add the first") testId="photo-count" font-size=13 color="home.time"
+        Icon(d="M9 18l6-6-6-6", ink="home.time", size=16, line=2)
+      if count > 0:
+        row gap=6:
+          for s in shots key=s.id:
+            view width="32%" height=104 border-radius=14 overflow="hidden" background-color="home.field" animation=(still ? "none" : "tileIn 260ms ease-out both"):
+              image s.url alt="" width="100%" height=104 object-fit="cover"
+
+component Tile(shot: Shot, width: number, height: number, picked: bool, picking: bool, tap: action(string), hold: action(string)):
+  view:
+    button class=Press press=tap(shot.id) contextmenu=hold(shot.id) testId=`tile-${shot.id}` aria-label=`Photo from ${shot.by}, ${shot.when}` aria-pressed=picked appearance="none" position="relative" width=width height=height padding=0 border="none" border-radius=18 background-color="home.field" overflow="hidden":
+      view width=width height=height scale=(picked ? 0.88 : 1) transition="scale 160ms cubic-bezier(0.2, 1.6, 0.35, 1)" border-radius=18 overflow="hidden"
+        image shot.url sharedElement=`shot-${shot.id}` alt="" width=width height=height object-fit="cover"
+      // Who added it, on the pictures large enough to say.
+      if shot.w >= 6 && !picking:
+        view position="absolute" left=0 bottom=0 width=width height=56 pointer-events="none" background-image="linear-gradient(180deg, #00000000, #000000a6)"
+        row position="absolute" left=10 bottom=10 gap=7 align-items="center" pointer-events="none":
+          image shot.face alt="" width=24 height=24 border-radius=12 box-sizing="border-box" border-width=1 border-style="solid" border-color="#ffffff" object-fit="cover"
+          text shot.by font-size=12 font-weight=700 color="story.ink" white-space="nowrap"
+      if picking:
+        row position="absolute" right=8 top=8 width=26 height=26 border-radius=13 box-sizing="border-box" border-width=2 border-style="solid" border-color="#ffffff" background-color=(picked ? "badge.fill" : "story.scrim") align-items="center" justify-content="center":
+          if picked:
+            Icon(d="M20 6L9 17l-5-5", ink="badge.ink", size=14, line=3)
+
+// The newest photos, one fading into the next while the picture drifts closer.
+component Cover(shots: Shot[5], at: number, name: string, total: number, people: number, width: number, still: bool, open: action(string), saveAll: action()):
+  view:
+    view position="relative" width=(width - 28) height=300 margin="4px 14px 0 14px" border-radius=28 overflow="hidden" background-color="home.field" animation=(still ? "none" : "blockIn 520ms cubic-bezier(0.2, 1, 0.3, 1) both"):
+      view position="absolute" left=0 top=0 width=(width - 28) height=300 animation=(still ? "none" : "drift 9s ease-in-out infinite alternate")
+        for s in shots key=s.id:
+          image s.url alt="" testId=`cover-${s.id}` position="absolute" left=0 top=0 width=(width - 28) height=300 object-fit="cover" opacity=(s.index == at ? 1 : 0) transition="opacity 1100ms ease-in-out"
+      view position="absolute" left=0 bottom=0 width=(width - 28) height=200 background-image="linear-gradient(180deg, #00000000, #000000b8 50%, #000000f0)"
+      // A tap opens the picture on show.
+      for s in shots.filter(x => x.index == at) key=s.id:
+        button press=open(s.id) testId="cover-open" aria-label=`Open photo from ${s.by}` appearance="none" position="absolute" left=0 top=0 width=(width - 28) height=300 padding=0 border="none" background-color="transparent"
+      column position="absolute" left=18 bottom=18 width=(width - 180) gap=6 pointer-events="none":
+        text name testId="cover-name" font-size=24 font-weight=700 line-height=1.2 color="story.ink" white-space="nowrap" overflow="hidden" text-overflow="ellipsis"
+        text `${total} ${total == 1 ? "photo" : "photos"} from ${people} ${people == 1 ? "person" : "people"}` testId="cover-line" font-size=13 color="story.ink"
+        row gap=5 margin-top=2:
+          for s in shots key=s.id:
+            view width=(s.index == at ? 18 : 6) height=6 border-radius=3 background-color=(s.index == at ? "#ffffff" : "#ffffff66") transition="background-color 300ms ease"
+      button class=Press press=saveAll testId="save-all" appearance="none" position="absolute" right=14 bottom=16 height=44 padding="0 16px" border="none" border-radius=22 background-color="#ffffff" display="flex" flex-direction="row" align-items="center" gap=7:
+        Icon(d="M12 3v12M7 11l5 5 5-5M5 21h14", ink="#121212", size=18, line=2.4)
+        text "Save all" font-size=13 font-weight=700 color="#121212"
+
+component Chip(id: string, label: string, photo: string, count: number, on: bool, choose: action(string)):
+  view:
+    button class=Press press=choose(id) testId=(id == "" ? "by-everyone" : `by-${id}`) aria-pressed=on appearance="none" height=42 flex-shrink=0 padding=(photo == "" ? "0 16px" : "0 14px 0 6px") border="none" border-radius=21 background-color=(on ? "home.button" : "home.field") display="flex" flex-direction="row" align-items="center" gap=8 transition="background-color 200ms ease":
+      if photo != "":
+        image photo alt="" width=30 height=30 border-radius=15 object-fit="cover"
+      text label font-size=13 font-weight=700 color=(on ? "home.buttonInk" : "home.ink")
+      text `${count}` font-size=12 color=(on ? "home.buttonInk" : "home.time")
+
+component WallScreen(
+  name: string,
+  blocks: Block[900],
+  shots: Shot[500],
+  people: Giver[32],
+  // Which of the newest photos the cover shows.
+  at: number,
+  loading: bool,
+  failed: bool,
+  closed: bool,
+  // Pictures on their way up, the first one first, and how many there were.
+  queue: Upload[10],
+  queued: number,
+  problem: string,
+  width: number,
+  still: bool,
+  open: action(string),
+  add: action(Picked[]),
+  // Saves these URLs, one per line, to the phone.
+  save: action(string),
+  leave: action()
+):
+  state picked: string[500] = []
+  state selecting = false
+  state by = ""
+  derive picking = selecting || picked.length > 0
+  derive unit = (width - 22) / 12
+  derive shown = people.filter(p => p.id == by).length > 0 ? by : ""
+  derive laid = blocks.filter(b => b.by == shown)
+
+  action stopPicking:
+    picked = []
+    selecting = false
+  action back:
+    if selecting || picked.length > 0:
+      stopPicking()
+    else:
+      leave()
+  action startPicking:
+    selecting = true
+  action hold(id: string):
+    selecting = true
+    picked = picked.includes(id) ? picked.filter(x => x != id) : picked.concat([id]).slice(0, 500)
+  action tap(id: string):
+    if selecting || picked.length > 0:
+      picked = picked.includes(id) ? picked.filter(x => x != id) : picked.concat([id]).slice(0, 500)
+    else:
+      open(id)
+  action choose(id: string):
+    by = id
+  action saveAll:
+    save(shots.map(s => s.url).join("\n"))
+  action savePicked:
+    save(shots.filter(s => picked.includes(s.id)).map(s => s.url).join("\n"))
+    stopPicking()
+
+  view:
+    column width="100%" height="100%" box-sizing="border-box" position="relative":
+      header display="flex" align-items="center" gap=4 padding="8px 14px 8px 6px" flex-shrink=0:
+        button id="back" class=Press press=back testId="back" aria-label=(picking ? "Cancel selection" : "Back") appearance="none" width=48 height=48 padding=0 border="none" background-color="transparent" display="flex" align-items="center" justify-content="center":
+          if picking:
+            Icon(d="M18 6L6 18M6 6l12 12", size=22, line=2)
+          else:
+            image "symbol:back" aria-hidden="true" font-size=24 color="home.icon"
+        text (picking ? `${picked.length} selected` : "Photos") testId="title" role="heading" aria-level=2 flex=1 min-width=0 font-size=21 font-weight=600 color="home.ink"
+        if !picking && shots.length > 0:
+          button class=Press press=startPicking testId="select" appearance="none" height=38 padding="0 16px" border="none" border-radius=19 background-color="home.field":
+            text "Select" font-size=13 font-weight=700 color="home.ink"
+      if queue.length > 0:
+        row testId="adding" role="status" align-items="center" gap=12 margin="0 14px 8px 14px" padding=8 border-radius=18 background-color="home.field" flex-shrink=0 animation=(still ? "none" : "barUp 240ms ease-out both"):
+          for u in queue.slice(0, 1) key=u.path:
+            view position="relative" width=48 height=48 border-radius=12 overflow="hidden" flex-shrink=0:
+              image u.path alt="" width=48 height=48 object-fit="cover"
+              view position="absolute" left=12 top=12 width=24 height=24 border-radius=12 box-sizing="border-box" border-width=3 border-style="solid" border-color="#ffffff" animation=(still ? "none" : "pulse 900ms ease-in-out infinite")
+          text `Adding ${queued - queue.length + 1} of ${queued}` testId="adding-count" flex=1 font-size=15 font-weight=600 color="home.ink"
+      if problem != "":
+        text problem testId="wall-problem" role="alert" padding="0 18px 8px 18px" font-size=13 color="text.danger"
+      if shots.length == 0:
+        column flex=1 min-height=0 align-items="center" justify-content="center" gap=10 padding="0 32px 80px 32px":
+          if loading:
+            text "Loading photos…" testId="wall-loading" role="status" font-size=13 color="home.note"
+          elif failed:
+            text "Couldn't load the photos." testId="wall-failed" font-size=15 color="home.note"
+          else:
+            view position="relative" width=200 height=150 margin-bottom=14:
+              view position="absolute" left=55 top=10 width=90 height=112 border-radius=10 background-color="home.skeleton" animation=(still ? "none" : "printLeft 620ms cubic-bezier(0.2, 1.2, 0.35, 1) both")
+              view position="absolute" left=55 top=10 width=90 height=112 border-radius=10 background-color="home.picked" animation=(still ? "none" : "printRight 620ms cubic-bezier(0.2, 1.2, 0.35, 1) 80ms both")
+              row position="absolute" left=55 top=10 width=90 height=112 border-radius=10 background-color="home.button" align-items="center" justify-content="center" animation=(still ? "none" : "printTop 620ms cubic-bezier(0.2, 1.2, 0.35, 1) 180ms both"):
+                Icon(d="M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM7 8.5a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0 -3 0M21 15l-5-5L5 21", ink="home.buttonInk", size=30, line=1.6)
+            text "No photos yet" testId="wall-empty" text-align="center" font-size=19 font-weight=700 color="home.ink"
+            text (closed ? "Nobody added one before it ended." : `Add the first one to ${name}. Everyone here can see and save it.`) text-align="center" font-size=13 line-height=1.45 color="home.note"
+      else:
+        scroll testId="wall" flex=1 min-height=0 width="100%":
+          column width="100%" padding-bottom="calc(104px + env(safe-area-inset-bottom))":
+            Cover(shots=shots.slice(0, 5), at=at, name=name, total=shots.length, people=people.length, width=width, still=still, open=open, saveAll=saveAll)
+            if people.length > 1:
+              scroll display="flex" flex-direction="row" width="100%" height=66 overflow-x="scroll" overflow-y="hidden" scrollbar-width="none" aria-label="Whose photos":
+                row gap=8 padding="14px 14px 10px 14px" animation=(still ? "none" : "blockIn 420ms ease-out 120ms both"):
+                  Chip(id="", label="Everyone", photo="", count=shots.length, on=(shown == ""), choose=choose)
+                  for p in people key=p.id:
+                    Chip(id=p.id, label=p.name, photo=p.photo, count=p.count, on=(shown == p.id), choose=choose)
+            for b in laid key=b.key:
+              column width="100%":
+                if b.kind == "day":
+                  text b.day role="heading" aria-level=3 padding="18px 18px 10px 18px" font-size=17 font-weight=700 color="home.ink"
+                else:
+                  view position="relative" width="100%" height=(b.tall * unit) animation=(still ? "none" : b.order == 0 ? "blockIn 460ms cubic-bezier(0.2, 1, 0.3, 1) 160ms both" : b.order == 1 ? "blockIn 460ms cubic-bezier(0.2, 1, 0.3, 1) 260ms both" : b.order == 2 ? "blockIn 460ms cubic-bezier(0.2, 1, 0.3, 1) 360ms both" : "blockIn 460ms cubic-bezier(0.2, 1, 0.3, 1) both"):
+                    for s in b.shots key=s.id:
+                      view position="absolute" left=(14 + s.x * unit) top=(s.y * unit) width=(s.w * unit - 6) height=(s.h * unit - 6):
+                        Tile(shot=s, width=(s.w * unit - 6), height=(s.h * unit - 6), picked=picked.includes(s.id), picking=picking, tap=tap, hold=hold)
+      if picking:
+        column position="absolute" left=18 right=18 bottom="calc(16px + env(safe-area-inset-bottom))" animation=(still ? "none" : "barUp 220ms ease-out both"):
+          Pill(label=(picked.length == 0 ? "Tap photos to choose" : `Save ${picked.length} to this phone`), key="save-picked", choose=savePicked, off=(picked.length == 0))
+      elif !closed:
+        row position="absolute" left=0 right=0 bottom="calc(18px + env(safe-area-inset-bottom))" justify-content="center" pointer-events="none":
+          view position="relative" width=172 height=56 border-radius=28 overflow="hidden" pointer-events="auto" box-shadow="0 10px 26px #00000040" animation=(still ? "none" : "barUp 420ms cubic-bezier(0.2, 1.4, 0.35, 1) 250ms both"):
+            // The picker is under the button's face, which hides the words it draws for itself.
+            input id="wall-file" testId="wall-file" type="file" accept="image/*" multiple=true change=add aria-label="Add photos" position="absolute" left=0 top=0 width=172 height=56 color="transparent" background-color="transparent" border="none" font-size=1
+            row position="absolute" left=0 top=0 width=172 height=56 background-color="home.button" align-items="center" justify-content="center" gap=8 pointer-events="none":
+              Icon(d="M12 5v14M5 12h14", ink="home.buttonInk", size=22, line=2.4)
+              text "Add photos" font-size=15 font-weight=700 color="home.buttonInk"
+
+component ViewerScreen(
+  album: Shot[500],
+  // Which picture the pager opens on.
+  start: number,
+  width: number,
+  height: number,
+  still: bool,
+  save: action(string),
+  leave: action()
+):
+  state seen = -1
+  derive at = seen < 0 ? start : seen
+  action settled(e: SnapEvent):
+    let id = e.snapTargetInline?.id ?? ""
+    match album.filter(s => s.id == id).at(0):
+      some(s):
+        seen = s.index
+      none:
+        seen = seen
+  // A downward drag closes it.
+  action released(vx: number, vy: number, e: PanEvent):
+    if e.dy > 110:
+      leave()
+  action saveOne:
+    save(album.filter(s => s.index == at).map(s => s.url).join("\n"))
+
+  view:
+    column width="100%" height="100%" position="relative" background-color="story.page" gesture="pan(y, slop=28, cross-slop=14)" panrelease=released:
+      scroll testId="pager" display="flex" flex-direction="row" width="100%" height="100%" overflow-x="scroll" overflow-y="hidden" scrollbar-width="none" scroll-snap-type="x mandatory" scrollLeft=(start * width) scrollsnapchange=settled aria-label="Photos":
+        for s in album key=s.id:
+          box id=s.id width=width height="100%" flex-shrink=0 scroll-snap-align="start" scroll-snap-stop="always":
+            // Only the pictures near the one shown are loaded.
+            if s.index - at <= 1 && at - s.index <= 1:
+              scroll width=width height="100%" -exact-max-zoom=4:
+                image s.url sharedElement=`shot-${s.id}` testId=`full-${s.id}` alt=`Photo from ${s.by}` width=width height=(height - 80) object-fit="contain"
+      row position="absolute" left=0 right=0 top=0 align-items="center" gap=8 padding="8px 14px 8px 6px" background-color="story.scrim":
+        button id="back" class=Press press=leave testId="back" aria-label="Back" appearance="none" width=48 height=48 padding=0 border="none" background-color="transparent" display="flex" align-items="center" justify-content="center":
+          image "symbol:back" aria-hidden="true" font-size=24 color="story.ink"
+        for s in album.filter(x => x.index == at) key=s.id:
+          column flex=1 min-width=0 gap=2:
+            text s.by testId="viewer-by" font-size=15 font-weight=700 color="story.ink" white-space="nowrap" overflow="hidden" text-overflow="ellipsis"
+            text s.when font-size=12 color="story.dim"
+        button class=Press press=saveOne testId="save-one" aria-label="Save to this phone" appearance="none" width=44 height=44 padding=0 border="none" border-radius=22 background-color="story.glass" display="flex" align-items="center" justify-content="center":
+          Icon(d="M12 3v12M7 11l5 5 5-5M5 21h14", ink="story.ink", size=22, line=2)
+      text `${at + 1} of ${album.length}` testId="viewer-count" position="absolute" left=0 right=0 bottom="calc(16px + env(safe-area-inset-bottom))" text-align="center" font-size=13 color="story.dim" pointer-events="none"
+
+// Saving, shown over whatever screen is up.
+component SaveStatus(saving: Saving, album: string, still: bool):
+  derive finished = saving.total > 0 && !saving.running
+  derive arc = saving.total > 0 ? (saving.done + saving.failed) / saving.total * 94 : 0
+  view:
+    row testId="saving" role="status" align-items="center" gap=12 padding="10px 16px 10px 10px" border-radius=24 background-color="home.button" box-shadow="0 8px 24px #00000033" animation=(still ? "none" : "barUp 240ms cubic-bezier(0.2, 1.3, 0.35, 1) both"):
+      view position="relative" width=36 height=36 flex-shrink=0 display="flex" align-items="center" justify-content="center":
+        svg width=36 height=36 viewBox="0 0 36 36" position="absolute" left=0 top=0 aria-hidden="true":
+          path d="M18 3a15 15 0 1 1 0 30a15 15 0 1 1 0-30" fill="none" stroke="home.iconOff" stroke-width=3
+          path d="M18 3a15 15 0 1 1 0 30a15 15 0 1 1 0-30" fill="none" stroke="home.buttonInk" stroke-width=3 stroke-linecap="round" stroke-dasharray=`${arc} 95`
+        if finished:
+          view animation=(still ? "none" : "tileIn 320ms cubic-bezier(0.2, 1.6, 0.35, 1) both"):
+            Icon(d=(saving.failed == 0 ? "M20 6L9 17l-5-5" : "M12 7v6M12 17h.01"), ink="home.buttonInk", size=18, line=3)
+      text (!finished ? (saving.total > 0 ? `Saving ${min(saving.done + saving.failed + 1, saving.total)} of ${saving.total}` : "Saving…") : saving.failed == 0 ? `Saved to the “${album}” album` : saving.done == 0 ? "Couldn't save the photos" : `Saved ${saving.done}, ${saving.failed} failed`) testId="saving-text" flex=1 min-width=0 font-size=13 font-weight=700 line-height=1.35 color="home.buttonInk"

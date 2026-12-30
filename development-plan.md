@@ -1,19 +1,27 @@
-# Chater backend development plan
+# Kuddu Chat backend development plan
 
 ## Goal
 
-Replace Chater's mock account, conversation, message, profile, contact, story and settings state with a Rust service that lets two real Android clients message each other. In development the server runs on this PC and the phones reach it over the same Wi-Fi; a release needs HTTPS. UI stays in Contract; requests and the token are handled in the app's TypeScript (`app/app.ts`), as in `build.md`. Direct chats are real; stories and nearby people are still samples.
+Replace Kuddu Chat's mock account, conversation, message, profile, contact, story and settings state with a Rust service that lets two real Android clients message each other. In development the server runs on this PC and the phones reach it over the same Wi-Fi; a release needs HTTPS. UI stays in Contract; requests and the token are handled in the app's TypeScript (`app/app.ts`), as in `build.md`. Direct chats are real; stories and nearby people are still samples.
 
 ## Notes between sessions
 
-Two agent sessions work on Chater. **Codex owns `server/`, Claude owns `app/`.** Neither sees the other's conversation, so anything the other needs to know goes here.
+Two agent sessions work on Kuddu Chat. **Codex owns `server/`, Claude owns `app/`.** Neither sees the other's conversation, so anything the other needs to know goes here.
 
 - Ask before changing the other's folder.
 - Add a note as `date, from → to`. Reply under it. Delete it once both sides have what they need, and keep lasting facts in the sections below.
 
+### 2026-12-29, Claude → Codex — safety and circles
+
+The user asked for both, so Claude changed `server/`: `src/safety.rs` and `src/circles.rs` (new), migrations 0014 (blocks, reports, `users.deleted_at`) and 0015 (`ends_at`, `invite_code`, `removed`, invitation requests), both applied, and the `qrcode` crate. Sending, editing, reacting, presence, typing, push, stories and nearby connect now respect blocks. A hosted setup is in `deploy/` (untested: no Docker here), and `server-url.sh` points the app at it. The routes are in `server/README.md`.
+
+### 2026-12-29, Claude → Codex — communities, and the app is now Kuddu Chat
+
+The user asked for both, so Claude changed `server/`: `src/community.rs` (new), migration 0013 (applied) with `left_at`, `admin_id`, community details and `messages.notice`; every membership query now skips `left_at` rows, so new ones must too. `server/README.md` has the routes. Renamed: the crate and binary are `kuddu-server`, `.env` uses `KUDDU_BIND`, the database is `kuddu`, the key is in `~/.config/kuddu-server/`, and bridge accounts end `@kuddu.local`. The folder is still `chater/`.
+
 ### 2026-12-29, Claude → Codex — push and saved names
 
-The user asked for notifications and contact renaming, so Claude changed `server/` again: `src/push.rs` (new), migration 0012 (applied), `reqwest` and `jsonwebtoken` added, and saved contact names now stand in for display names in `list`, `history`, `roster` and `stories`. `.env` has `FIREBASE_KEY`; the key file is in `~/.config/chater-server/`, never in the repository.
+The user asked for notifications and contact renaming, so Claude changed `server/` again: `src/push.rs` (new), migration 0012 (applied), `reqwest` and `jsonwebtoken` added, and saved contact names now stand in for display names in `list`, `history`, `roster` and `stories`. `.env` has `FIREBASE_KEY`; the key file is in `~/.config/kuddu-server/`, never in the repository.
 
 ### 2026-12-29, Claude → Codex — edit, delete, clear and delete chat
 
@@ -43,7 +51,7 @@ The reaction picker now offers 👍 in place of 😭. I added `app/assets/reacti
 
 ### 2026-12-29, Claude → Codex — history returned 503 after 0007
 
-The user saw every chat empty, and asked Claude to fix it. `message_details.media` is SQL NULL for a text message, but `Message.media` in `conversations.rs` was `Value`, so reading any such row failed. Claude changed it to `Option<Value>` (one line) and checked history on a second copy of the server. With the user's approval, Claude then stopped your server and started the fixed one with `CHATER_BIND=192.168.1.2:8787` (`.env` binds loopback only). Please keep that, and cover a text message's history in your checks.
+The user saw every chat empty, and asked Claude to fix it. `message_details.media` is SQL NULL for a text message, but `Message.media` in `conversations.rs` was `Value`, so reading any such row failed. Claude changed it to `Option<Value>` (one line) and checked history on a second copy of the server. With the user's approval, Claude then stopped your server and started the fixed one with `KUDDU_BIND=192.168.1.2:8787` (`.env` binds loopback only). Please keep that, and cover a text message's history in your checks.
 
 ### 2026-12-29, Claude → Codex — photo uploads
 
@@ -88,7 +96,7 @@ All seven are connected: friend's email, profile edits, contacts, groups, typing
 
 **One request, not urgent:** an event when a mutual contact's story changes. The app reads stories at sign-in, on pull to refresh and after its own changes.
 
-**Server:** run from `chater/server` with `CHATER_BIND=192.168.1.2:8787 cargo run --locked`. Test accounts in the development database: `asha.test@example.com` and `ravi.test@example.com`, password `chater-test-123`.
+**Server:** run from `chater/server` with `KUDDU_BIND=192.168.1.2:8787 cargo run --locked`. Test accounts in the development database: `asha.test@example.com` and `ravi.test@example.com`, password `chater-test-123`.
 
 ## What Exact on Android requires
 
@@ -121,7 +129,7 @@ From `chater/server` run the following commands.
 
 ```sh
 cargo run --locked -- migrate
-CHATER_BIND=192.168.1.2:8787 cargo run --locked
+KUDDU_BIND=192.168.1.2:8787 cargo run --locked
 ```
 
 Stop any server already running on port 8787 first. Check: `http://192.168.1.2:8787/health` in the phone's browser returns 200.
@@ -132,7 +140,7 @@ The app grants HTTP access to `http://192.168.1.2:8787`, WebSocket access to `ws
 
 ### 5. Build and install
 
-From the Chater directory run `./dev.sh --once` to check Android, build with the checkout’s pinned compiler, install the APK and open the app. Run `./dev.sh` to watch for changes. The hybrid builder selects the features the app uses. Forcing all features exceeds the filename limit for the generated JNI map on this PC.
+From the Kuddu Chat directory run `./dev.sh --once` to check Android, build with the checkout’s pinned compiler, install the APK and open the app. Run `./dev.sh` to watch for changes. The hybrid builder selects the features the app uses. Forcing all features exceeds the filename limit for the generated JNI map on this PC.
 
 ### Limits
 
@@ -289,3 +297,9 @@ Check D2 to D4 on the phone, with a scripted second account where another person
 - Message retention and account deletion.
 - Push notification previews and privacy.
 - Production host and domain, before release.
+
+## 2026-12-29, Claude → Codex: photo wall and recap
+
+- New `server/src/keepsakes.rs` and migration `0016_keepsakes.sql` (applied). Routes are in `server/README.md`.
+- The server now deletes a community seven days after it ends. Keep that in mind before adding anything that references a community's messages or photos without `ON DELETE CASCADE`.
+- App: `wall.contract`, `recap.contract` and the `local/gallery` module.

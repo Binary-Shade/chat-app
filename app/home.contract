@@ -18,6 +18,20 @@ type Chat = {
   members: number,
   // The delivery state of the newest message, when it is one of yours.
   status: string,
+  // A community's own: what it is for, its admin's ID, and who made it when.
+  about: string = "",
+  admin: string = "",
+  founded: string = "",
+  // Of a direct chat: their account was deleted, or I blocked them.
+  gone: bool = false,
+  blocked: bool = false,
+  // When a community ends, ready to show, and whether it has.
+  ends: string = "",
+  ended: bool = false,
+  // The day an ended community is deleted.
+  deletes: string = "",
+  // Rises with each message, so a view that lists them knows to read again.
+  seq: number = 0,
 }
 
 type Story = {

@@ -1,4 +1,4 @@
-# Chater design system
+# Kuddu Chat design system
 
 The home screen follows the user's written reference: white, monochrome, spacious, thin outline
 icons. The values live in `app/app.forma`; this file says how to use them.

@@ -254,7 +254,8 @@ pub fn notify(state: &AppState, conversation: Uuid, sender: Uuid, text: &str, ph
              LEFT JOIN contacts saved ON saved.owner_id=m.user_id AND saved.user_id=$2
              JOIN sessions s ON s.user_id=m.user_id AND s.revoked_at IS NULL AND s.expires_at>now()
              JOIN push_tokens p ON p.session_hash=s.token_hash
-             WHERE m.conversation_id=$1 AND m.user_id<>$2",
+             WHERE m.conversation_id=$1 AND m.user_id<>$2 AND m.left_at IS NULL
+               AND NOT EXISTS(SELECT 1 FROM blocks WHERE blocker_id=m.user_id AND blocked_id=$2)",
         )
         .bind(conversation)
         .bind(sender)

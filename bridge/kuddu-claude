@@ -1,0 +1,11 @@
+#!/bin/sh
+# Starts Claude Code with Kuddu Chat as a channel, so your phone can talk to this session.
+#   kuddu-claude [project-folder]
+# Claude asks before changing anything; you answer on the phone or in this terminal.
+set -e
+bridge=$(dirname "$(readlink -f "$0")")
+claude mcp get kuddu >/dev/null 2>&1 ||
+    claude mcp add --scope user kuddu -- python3 -I "$bridge/channel.py"
+cd "${1:-.}"
+exec claude --permission-mode manual --allowedTools mcp__kuddu__reply mcp__kuddu__react \
+    --dangerously-load-development-channels server:kuddu

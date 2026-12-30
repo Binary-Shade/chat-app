@@ -9,3 +9,6 @@ __pycache__/
 .env
 google-services.json
 *firebase-adminsdk*.json
+
+deploy/.env
+deploy/secrets/

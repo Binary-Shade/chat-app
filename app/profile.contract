@@ -1,6 +1,6 @@
 // The profile tab and the screen that changes the display name.
 use Row from "./home.contract"
-use Icon, Press, Problem from "./ui.contract"
+use Icon, Press, Problem, Header, Pill from "./ui.contract"
 
 component SettingRow(d: string, title: string, key: string, choose: action(), note: string = "", ink: string = "home.icon"):
   view:
@@ -28,7 +28,8 @@ component ProfileScreen(
   rename: action(),
   setNotify: action(bool),
   clearCache: action(),
-  logOut: action()
+  logOut: action(),
+  deleteAccount: action()
 ):
   state tooBig = false
   action picked(files: Picked[]):
@@ -82,6 +83,7 @@ component ProfileScreen(
             text "Version" flex=1 min-width=0 font-size=15.5 font-weight=500 color="home.icon"
             text "Development build" font-size=13 color="home.time"
           SettingRow(d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9", title="Log out", key="log-out", choose=logOut, ink="text.danger")
+          SettingRow(d="M3 6h18M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2", title="Delete account", key="delete-account", choose=deleteAccount, ink="text.danger")
 
 component NameScreen(draft: string, edit: action(string), save: action(), leave: action()):
   derive blank = draft.trim() == ""
@@ -95,3 +97,23 @@ component NameScreen(draft: string, edit: action(string), save: action(), leave:
         input value=draft input=edit autofocus=true maxlength=40 placeholder="Your name" aria-label="Display name" testId="name-field" height=52 box-sizing="border-box" padding="0 18px" border="none" border-radius=26 background-color="home.field" font-family="family.ui" font-size=16 color="home.ink"
         button class=Press press=save disabled=blank testId="save-name" appearance="none" height=44 padding=0 border="none" border-radius=22 background-color="home.button" display="flex" align-items="center" justify-content="center" opacity=(blank ? 0.4 : 1):
           text "Save" font-size=17 font-weight=500 color="home.buttonInk"
+
+// Asked for the password, so that a phone left unlocked cannot end an account.
+component DeleteAccountScreen(problem: string, busy: bool, confirm: action(string), leave: action()):
+  state password = ""
+  action write(v: string):
+    password = v
+  action submit:
+    if password != "":
+      confirm(password)
+  view:
+    column width="100%" height="100%" box-sizing="border-box":
+      Header(title="Delete account", leave=leave)
+      scroll flex=1 min-height=0 width="100%":
+        column width="100%" box-sizing="border-box" gap=12 padding="12px 18px calc(18px + env(safe-area-inset-bottom)) 18px":
+          text "This cannot be undone." testId="delete-warning" font-size=17 font-weight=700 color="text.danger"
+          text "Your messages, photos and stories are erased for everyone. You leave your communities, and your contacts no longer find you." font-size=14 line-height=1.5 color="home.ink"
+          input type="password" value=password input=write placeholder="Your password" aria-label="Your password" testId="delete-password" height=52 box-sizing="border-box" padding="0 18px" border="none" border-radius=26 background-color="home.field" font-family="family.ui" font-size=16 color="home.ink"
+          if problem != "":
+            Problem(message=problem)
+          Pill(label=(busy ? "Deleting…" : "Delete my account"), key="confirm-delete-account", choose=submit, off=(password == "" || busy))

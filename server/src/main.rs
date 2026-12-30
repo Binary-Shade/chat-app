@@ -1,9 +1,13 @@
 mod auth;
+mod circles;
+mod community;
 mod connect;
 mod conversations;
+mod keepsakes;
 mod media;
 mod push;
 mod reactions;
+mod safety;
 mod social;
 mod socket;
 use axum::{Json, Router, http::StatusCode, routing::get};
@@ -54,16 +58,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         [] => {}
         [command] if command == "migrate" => {
             sqlx::migrate!("./migrations").run(&database).await?;
-            println!("Chater migrations applied");
+            println!("Kuddu Chat migrations applied");
             return Ok(());
         }
-        _ => return Err("usage: chater-server [migrate]".into()),
+        [command] if command == "reports" => {
+            safety::print_reports(&database).await?;
+            return Ok(());
+        }
+        _ => return Err("usage: kuddu-server [migrate|reports]".into()),
     }
-    let address: SocketAddr = std::env::var("CHATER_BIND")
+    let address: SocketAddr = std::env::var("KUDDU_BIND")
         .unwrap_or_else(|_| "127.0.0.1:8787".to_owned())
         .parse()?;
-    if !address.ip().is_loopback() && address.ip().to_string() != "192.168.1.2" {
-        return Err("CHATER_BIND requires loopback or 192.168.1.2".into());
+    // Behind our own HTTPS proxy (deploy/) the server is reachable only through it.
+    let proxied = std::env::var_os("KUDDU_BEHIND_PROXY").is_some();
+    if !proxied && !address.ip().is_loopback() && address.ip().to_string() != "192.168.1.2" {
+        return Err("KUDDU_BIND requires loopback or 192.168.1.2".into());
     }
 
     let state = AppState {
@@ -77,12 +87,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             auth::hash_password("unused").map_err(|_| "Argon2 unavailable")?,
         ),
     };
+    keepsakes::keep_purging(state.clone());
     let app = Router::new()
         .merge(auth::routes())
+        .merge(circles::routes())
         .merge(conversations::routes())
+        .merge(keepsakes::routes())
         .merge(media::routes())
         .merge(push::routes())
         .merge(reactions::routes())
+        .merge(safety::routes())
         .merge(socket::routes())
         .merge(social::routes())
         .merge(connect::routes())
@@ -91,7 +105,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .layer(middleware::from_fn(log_request))
         .with_state(state);
     let listener = TcpListener::bind(address).await?;
-    println!("Chater API listening on {}", listener.local_addr()?);
+    println!("Kuddu Chat API listening on {}", listener.local_addr()?);
     axum::serve(
         listener,
         app.into_make_service_with_connect_info::<SocketAddr>(),

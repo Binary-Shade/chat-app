@@ -1,14 +1,14 @@
 {
-  "name": "Chater",
-  "short_name": "Chater",
-  "id": "com.binaryshade.chater",
+  "name": "Kuddu Chat",
+  "short_name": "Kuddu Chat",
+  "id": "com.binaryshade.kuddu",
   "app": {
-    "id": "com.binaryshade.chater",
-    "name": "Chater"
+    "id": "com.binaryshade.kuddu",
+    "name": "Kuddu Chat"
   },
   "host": {
     "android": {
-      "applicationId": "com.binaryshade.chater",
+      "applicationId": "com.binaryshade.kuddu",
       "minSdkVersion": 29,
       "notificationChannels": [
         {
@@ -23,6 +23,7 @@
   "web_mounted_references": true,
   "packages": [
     "local/bump",
+    "local/gallery",
     "@exact/notifications"
   ],
   "icons": [
@@ -37,6 +38,7 @@
     "net.fetch http://192.168.1.2:8787",
     "net.websocket wss://192.168.1.2:8787",
     "notifications.push",
+    "clipboard.write",
     "secret.keep auth.token",
     "fs.read app:/tmp/picked"
   ],
@@ -49,7 +51,7 @@
     }
   },
   "permissions": {
-    "android.permission.POST_NOTIFICATIONS": "Chater tells you when a message arrives."
+    "android.permission.POST_NOTIFICATIONS": "Kuddu Chat tells you when a message arrives."
   },
   "quiet_push_when_shown": true
 }

@@ -1,5 +1,5 @@
 [package]
-name = "chater-server"
+name = "kuddu-server"
 version = "0.1.0"
 edition = "2024"
 
@@ -18,3 +18,4 @@ sha2 = "0.10"
 hex = "0.4"
 uuid = { version = "1", features = ["serde", "v4"] }
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
+qrcode = { version = "0.15.0", default-features = false }

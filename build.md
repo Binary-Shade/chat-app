@@ -1,7 +1,7 @@
-# Chater: build.md
+# Kuddu Chat: build.md
 
 An Android chat app built with Exact: UI in Contract, client logic in `app.ts`, backend in Rust.
-App name **Chater**, id `com.binaryshade.chater`, Exact pinned at commit `feaa74b9`.
+App name **Kuddu Chat**, id `com.binaryshade.kuddu`, Exact pinned at commit `feaa74b9`.
 
 ## Changes from the requirements
 
@@ -66,7 +66,7 @@ Chats and Settings are tabs. A chat is pushed over Chats at `/chat/:id`.
 
 ## Milestones
 
-1. **M0, setup:** move Kotlin out of `/tmp`, install Exact's TypeScript tools, pass `exact setup --check`, run an empty Chater on the phone.
+1. **M0, setup:** move Kotlin out of `/tmp`, install Exact's TypeScript tools, pass `exact setup --check`, run an empty Kuddu Chat on the phone.
 2. **M1, prove the risky part:** on the phone, log in, store the token, make an authenticated request and receive one WebSocket message. If this fails, revise the plan before building screens.
 3. **M2, design:** tokens and all screens with mock data.
 4. **M3, auth:** sign-up, login, session survives a restart, log out.

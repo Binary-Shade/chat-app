@@ -1,7 +1,7 @@
 use crate::{
     AppState,
-    socket::Event,
     auth::{Account, Error, User},
+    socket::Event,
 };
 use axum::{
     Json, Router,
@@ -150,8 +150,13 @@ async fn remove(
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
 enum Story {
-    Picture { picture_key: String },
-    Text { text: String, tone: i32 },
+    Picture {
+        picture_key: String,
+    },
+    Text {
+        text: String,
+        tone: i32,
+    },
     /// An uploaded photo, with a caption or none.
     Photo {
         media_id: Uuid,
@@ -172,7 +177,14 @@ async fn story_changed(state: &AppState, user: Uuid) {
     .await;
     // A missed event only delays the story until the next read.
     if let Ok(watching) = watching {
-        Event::publish(state, &watching, Uuid::nil(), user, "story.changed", json!({}));
+        Event::publish(
+            state,
+            &watching,
+            Uuid::nil(),
+            user,
+            "story.changed",
+            json!({}),
+        );
     }
 }
 
@@ -247,6 +259,7 @@ async fn stories(State(state): State<AppState>, Account(user): Account) -> Reply
         "SELECT to_jsonb(s) || jsonb_build_object('name', mine.name) FROM story_details s
          JOIN contacts mine ON mine.owner_id=$1 AND mine.user_id=s.owner_id
          JOIN contacts theirs ON theirs.owner_id=s.owner_id AND theirs.user_id=$1
+         WHERE NOT blocked_between($1,s.owner_id)
          ORDER BY s.created_at DESC,s.owner_id",
     )
     .bind(user)

@@ -4,8 +4,8 @@ Claude Code starts this as an MCP server (stdio, one JSON-RPC message per line).
 relays your direct chat with Asha into the session, sends Claude's replies back, and
 asks you in the chat before Claude does anything that needs permission.
 
-It does nothing unless its session was started with `server:chater` as a channel,
-which `bridge/chater-claude` does.
+It does nothing unless its session was started with `server:kuddu` as a channel,
+which `bridge/kuddu-claude` does.
 """
 import json, os, random, re, sys, threading, time
 import urllib.error
@@ -18,7 +18,7 @@ VERDICT = re.compile(r"^\s*(y|yes|n|no)\s+([a-km-z]{5})\s*$", re.IGNORECASE)
 PREVIEW = 3000  # characters of a tool call shown on the phone
 
 INSTRUCTIONS = bridge.PERSONA + (
-    ' Messages they type in the Chater app on their phone arrive as <channel source="chater" ...>. They '
+    ' Messages they type in the Kuddu Chat app on their phone arrive as <channel source="kuddu" ...>. They '
     "cannot see this terminal, so talk to them only through the tools. Answer with reply, and use react "
     "with the message_id when a message really calls for it (funny, sweet, big news), not on every one; "
     "a reaction alone is fine for a bare 'ok' or 'haha'. Before a long task, say what you are about to "
@@ -58,7 +58,7 @@ def emit(message):
 
 
 def log(*words):
-    print("chater channel:", *words, file=sys.stderr, flush=True)
+    print("kuddu channel:", *words, file=sys.stderr, flush=True)
 
 
 def wanted_as_channel():
@@ -66,7 +66,7 @@ def wanted_as_channel():
     pid = os.getppid()
     for _ in range(3):
         try:
-            if b"server:chater" in Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0"):
+            if b"server:kuddu" in Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0"):
                 return True
             pid = int(Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[1])
         except (OSError, ValueError, IndexError):
@@ -208,7 +208,7 @@ def serve():
         if not bridge.CONFIG.exists():
             log("run `bridge/claude_bridge.py setup --owner EMAIL` first")
         elif not bridge.only_one():
-            log("another Chater bridge or channel is already answering")
+            log("another Kuddu Chat bridge or channel is already answering")
         else:
             chat = Chat()
 
@@ -229,7 +229,7 @@ def serve():
             if chat:
                 capabilities = {"tools": {}, "experimental": {"claude/channel": {}, "claude/channel/permission": {}}}
             result = {"protocolVersion": "2025-06-18", "capabilities": capabilities,
-                      "serverInfo": {"name": "chater", "version": "1"}}
+                      "serverInfo": {"name": "kuddu", "version": "1"}}
             if chat:
                 result["instructions"] = INSTRUCTIONS
             emit({"id": ident, "result": result})

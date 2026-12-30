@@ -1,6 +1,6 @@
-# Chater server
+# Kuddu Chat server
 
-Run these commands from `chater/server`. The API reads `.env` in this directory. Exported variables take precedence. Set `DATABASE_URL` for PostgreSQL. `CHATER_BIND` defaults to `127.0.0.1:8787` and also accepts the Chater development address on the wired network.
+Run these commands from `chater/server`. The API reads `.env` in this directory. Exported variables take precedence. Set `DATABASE_URL` for PostgreSQL. `KUDDU_BIND` defaults to `127.0.0.1:8787` and also accepts the Kuddu Chat development address on the wired network.
 
 ## Start development
 
@@ -9,10 +9,10 @@ This PC has a private PostgreSQL 16 cluster in `.pgdata`. Start it after a reboo
 ```sh
 /usr/lib/postgresql/16/bin/pg_ctl -D .pgdata -l .pgdata/server.log start
 cargo run --locked -- migrate
-CHATER_BIND=192.168.1.2:8787 cargo run --locked
+KUDDU_BIND=192.168.1.2:8787 cargo run --locked
 ```
 
-Run the migration command after adding migrations and before deploying each new binary. The compiled binary accepts `chater-server migrate`. Serving requests never changes the schema.
+Run the migration command after adding migrations and before deploying each new binary. The compiled binary accepts `kuddu-server migrate`. Serving requests never changes the schema.
 
 `GET /health` returns 200 while the process serves HTTP. `GET /ready` runs a database query with a two-second deadline and returns 503 on failure. Readiness recovers automatically. Each request logs its method, route template, status and elapsed milliseconds as JSON.
 
@@ -27,15 +27,15 @@ For a new local PostgreSQL 16 installation, run this once in a fresh server dire
 echo "listen_addresses = ''
 unix_socket_directories = '$PWD/.pgdata'" >> .pgdata/postgresql.conf
 /usr/lib/postgresql/16/bin/pg_ctl -D .pgdata -l .pgdata/server.log start
-createdb -h "$PWD/.pgdata" chater
-echo "DATABASE_URL=postgres:///chater?host=$PWD/.pgdata" > .env
+createdb -h "$PWD/.pgdata" kuddu
+echo "DATABASE_URL=postgres:///kuddu?host=$PWD/.pgdata" > .env
 ```
 
 On machines with Docker, use `docker compose up -d --wait` and copy `.env.example` to `.env` for the Compose connection. Both setups require the migration command above.
 
 ## Android development
 
-Use test credentials only. The development build sends HTTP and WebSocket traffic in clear text over the LAN. Run `./dev.sh --once` from the Chater directory with the phone connected over ADB. Omit `--once` to watch for edits. The development build rewrites the declared WSS origin to WS on the same host and port. Use TLS for deployment.
+Use test credentials only. The development build sends HTTP and WebSocket traffic in clear text over the LAN. Run `./dev.sh --once` from the project directory with the phone connected over ADB. Omit `--once` to watch for edits. The development build rewrites the declared WSS origin to WS on the same host and port. Use TLS for deployment.
 
 ## Account API
 
@@ -89,8 +89,23 @@ These routes require migration 0004. Authenticate each request with the current 
 - `PATCH /v1/me` accepts any combination of `name`, `avatar_key` and `notifications_enabled`, returning the same user shape as `GET /v1/me`. Names have a 40-character limit. Bundled image keys are `luffy`, `saitama`, `uzumaki`, `oggy` and `baiju`.
 - Direct summaries include `peer_email`. Inbox summaries also include `online` for the direct peer. Group summaries have null peer fields.
 - `POST /v1/contacts` takes `{email,name}` and saves or updates a private contact label. It returns `{id,name,email,avatar_key}`. An unknown email returns 404. `GET /v1/contacts` returns `{contacts:[...]}`. `DELETE /v1/contacts/{id}` removes only the caller's entry and returns 204.
-- `POST /v1/conversations/group` takes `{name,member_ids}` and returns a conversation summary. Supply 1–128 distinct saved contact UUIDs. The creator joins automatically. The current policy adds selected contacts immediately.
+- `POST /v1/conversations/group` takes `{name,member_ids}` and returns a conversation summary. Supply up to 128 distinct saved contact UUIDs, or none, and optionally `lasts_hours` (up to 720; 0 for no end). The creator joins automatically. The current policy adds selected contacts immediately.
 - `GET /v1/conversations/{id}/members` returns `{members:[{id,name,avatar_key,email}]}` to members. Email is null for other people outside the caller's contacts. Use the existing message and position endpoints for groups. All recipients must acknowledge a message for its overall status to advance.
+- A community has one admin, its creator at first. `PATCH /v1/conversations/{id}` `{name?,about?,photo_id?,lasts_hours?}`, `POST /v1/conversations/{id}/members` `{member_ids}` (the admin's contacts), `DELETE /v1/conversations/{id}/members/{user_id}` and `PUT /v1/conversations/{id}/admin` `{user_id}` are for the admin and return 204. Any member may `DELETE` themselves to leave; an admin who leaves passes the role to the longest-standing member, and a community with nobody left is deleted.
+- Someone who left or was removed keeps their membership row, marked `left_at`, because their messages hang from it. Every membership check skips such rows. Added back, they see only what follows.
+- Changes to a community are messages with `notice` (`created`, `added`, `removed`, `left`, `admin`, `name`, `about`, `photo`, `joined` or `ends`), `about_id` and `about_name`. They cannot be edited, deleted, replied or reacted to, are not counted as unread and send no alert.
+- A community's summary adds `about`, `admin_id`, `creator_id`, `creator_name`, `created_at`, `ends_at` and `ended`, and its `avatar_key` is its picture.
+- After `ends_at`, sending, editing and reacting answer 403 `community_ended`, and nobody can be added, join or be tapped in. The admin can set a new end or remove it.
+- `GET /v1/conversations/{id}/invite` (admin) returns `{code,link,qr}`, where `qr` is an SVG path of the link's QR picture on a grid of 1000. `POST …/invite/reset` replaces the code. `POST /v1/join` `{code}` takes the code or the link and returns `{conversation_id}`; ten tries a minute. Someone the admin removed is refused until added or tapped in again. `GET /j/{code}` is the page a camera opens.
+- `GET /v1/conversations/{id}/photos` (member) returns `photos`, newest first and at most 500, from the messages the member can read.
+- `GET /v1/conversations/{id}/recap` (member) returns `days`, `members`, `messages`, `photos` and the `people` they could keep as contacts, without anyone blocked or deleted.
+- `POST /v1/conversations/{id}/close` (admin) ends the community now. Seven days after a community ends, the server deletes it with its messages and every photo nothing else shows. It checks every ten minutes. A new `lasts_hours` within those days keeps it.
+
+### Safety
+
+- `PUT` and `DELETE /v1/blocks/{user_id}` block and unblock, returning 204. While either blocks the other: neither can write in their direct chat (403 `blocked`), and presence, typing, stories, nearby connect and adding to communities skip them. Summaries carry `blocked` for the caller's own block only.
+- `POST /v1/reports` takes `{reason}` with `user_id` or `message_id`, at most 30 a day. `kuddu-server reports` lists them.
+- `DELETE /v1/me` `{password}` erases the account: messages, photos, stories, contacts and sessions go, communities are left, and the row stays, named "Deleted account", so that others' chats stay whole. Direct summaries then carry `gone`.
 
 ### Presence and typing
 
@@ -102,7 +117,8 @@ Keep the existing event envelope. A first socket opening and a last socket closi
 
 ### Connect
 
-1. Call `POST /v1/connect/open` on entry and every 15 seconds. It returns `{nearby,requests,lease_seconds:30}`. Nearby entries contain `id,name,avatar_key`. Pending requests contain `request_id,user_id,name,avatar_key,incoming,expires_at`. Call `DELETE /v1/connect/open` on exit. A disconnect of the last socket, logout or lease expiry also removes visibility.
-2. `POST /v1/connect/bump` returns 202. Two distinct accounts with open screens tapping within one second receive `connect.matched` after a quiet second. A third participant cancels matching. Matching uses the TCP peer address. Debug builds group the development LAN 192.168.1.0/24 because traffic reaches the PC before NAT. Run directly on the LAN for this review. A shared reverse proxy address would combine unrelated users.
+1. Call `POST /v1/connect/open` on entry and every 15 seconds. It returns `{nearby,requests,lease_seconds:30}`. Nearby entries contain `id,name,avatar_key`. Pending requests contain `request_id,user_id,name,avatar_key,incoming,expires_at`, plus `circle_id,circle` for an invitation. Call `DELETE /v1/connect/open` on exit. A disconnect of the last socket, logout or lease expiry also removes visibility.
+2. `POST /v1/connect/bump` returns 202. Two distinct accounts with open screens tapping within one second receive `connect.matched` after a quiet second. A third participant cancels matching. Matching uses the TCP peer address, or behind the HTTPS proxy (`KUDDU_BEHIND_PROXY`, see `../deploy`) the address it forwards; IPv6 addresses are grouped by /64. Debug builds group the development LAN 192.168.1.0/24 because traffic reaches the PC before NAT. Run directly on the LAN for this review. A shared reverse proxy address would combine unrelated users.
 3. `POST /v1/connect/requests` takes `{user_id}` for a nearby person and returns `{request_id,expires_at}`. The recipient has 60 seconds to call `POST /v1/connect/requests/{id}/accept`. This atomically saves both contacts and opens or reuses the direct conversation, returning `{conversation_id,request_id}`. Either party can cancel or decline with `DELETE /v1/connect/requests/{id}` for 204.
 4. Watch `connect.nearby` with `visible`, `connect.matched`, `connect.requested`, `connect.accepted` and `connect.cancelled`. The envelope's `user_id` identifies the actor. Name and avatar accompany discovery and matching. Request events carry `request_id`. Acceptance includes the conversation ID. Refresh open state after reconnect.
+5. An admin adding people opens with `?circle=<community id>`. A tap, or either side picking the other, then makes an invitation from the admin instead of a contact request: the guest gets `connect.invited` (with `circle`), the admin `connect.inviting`. Accepting joins the community without saving contacts, and tells the admin `connect.joined`. A guest already in gets, with the admin, `connect.member`.

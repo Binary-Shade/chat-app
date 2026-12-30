@@ -1,4 +1,4 @@
 #!/bin/sh
 # Lets your phone talk to Codex, which works in the given folder and asks before changing anything.
-#   chater-codex [project-folder]
+#   kuddu-codex [project-folder]
 exec python3 -I "$(dirname "$(readlink -f "$0")")/codex_channel.py" "$@"

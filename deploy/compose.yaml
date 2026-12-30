@@ -1,0 +1,64 @@
+# Kuddu Chat behind HTTPS. Only Caddy is reachable from outside.
+name: kuddu
+
+x-server: &server
+  build:
+    context: ../server
+    dockerfile: ../deploy/Dockerfile
+  environment: &environment
+    DATABASE_URL: postgres://kuddu:${POSTGRES_PASSWORD}@database/kuddu
+
+services:
+  database:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: kuddu
+      POSTGRES_DB: kuddu
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set it in deploy/.env}
+    volumes:
+      - database:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "kuddu"]
+      interval: 3s
+      retries: 20
+
+  migrate:
+    <<: *server
+    command: ["kuddu-server", "migrate"]
+    depends_on:
+      database:
+        condition: service_healthy
+
+  server:
+    <<: *server
+    restart: unless-stopped
+    environment:
+      <<: *environment
+      KUDDU_BIND: 0.0.0.0:8787
+      # Take each caller's address from Caddy, the only way in.
+      KUDDU_BEHIND_PROXY: "1"
+      FIREBASE_KEY: ${FIREBASE_KEY_IN_CONTAINER:-}
+    volumes:
+      - ./secrets:/run/kuddu:ro
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  https:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      KUDDU_DOMAIN: ${KUDDU_DOMAIN:?set it in deploy/.env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - certificates:/data
+    depends_on:
+      - server
+
+volumes:
+  database:
+  certificates:

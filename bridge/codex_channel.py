@@ -12,13 +12,13 @@ import claude_bridge as bridge
 import channel
 
 ASHA_CONFIG = bridge.CONFIG
-CONFIG = Path(os.environ.get("CHATER_CODEX_CONFIG") or ASHA_CONFIG.with_name("codex.json"))
+CONFIG = Path(os.environ.get("KUDDU_CODEX_CONFIG") or ASHA_CONFIG.with_name("codex.json"))
 LETTERS = "abcdefghijkmnopqrstuvwxyz"
 MODEL, EFFORT = "gpt-6-luna", "medium"
 USUAL_HOME = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
 
 INSTRUCTIONS = bridge.PERSONA + (
-    " The user is writing from the Chater app on their phone and sees only your messages, not the "
+    " The user is writing from the Kuddu Chat app on their phone and sees only your messages, not the "
     "terminal. Before a long task, say what you are about to do, and say when it is done. Use the react "
     "tool when a message really calls for it (funny, sweet, big news), not on every one. Approval "
     "requests reach the phone by themselves."
@@ -206,7 +206,7 @@ class CodexChat(channel.Chat):
                     done, note = True, "reacted"
                 except (ValueError, AttributeError, urllib.error.URLError, OSError) as error:
                     done, note = False, f"not reacted: {error}"
-                    print("chater codex:", note, file=sys.stderr, flush=True)
+                    print("kuddu codex:", note, file=sys.stderr, flush=True)
                 self.codex.send({"id": ident, "result": {
                     "success": done, "contentItems": [{"type": "inputText", "text": note}]}})
             elif ident is not None:
@@ -233,7 +233,7 @@ def setup():
     chats = bridge.call("/conversations", token=bridge.login(asha))["conversations"]
     email = next(c["peer_email"] for c in chats if c["id"] == asha["chat"])
     bridge.CONFIG = CONFIG
-    account = {"email": f"codex.{secrets.token_hex(3)}@chater.local", "password": secrets.token_urlsafe(32)}
+    account = {"email": f"codex.{secrets.token_hex(3)}@kuddu.local", "password": secrets.token_urlsafe(32)}
     bridge.call("/auth/signup", {"name": "Kuddu", **account})
     chat = bridge.call("/conversations/direct", {"email": email}, bridge.login(account))
     bridge.save({**account, "owner": chat["peer_id"], "chat": chat["id"], "answered": chat["last_sequence"]})
@@ -256,7 +256,7 @@ def main():
     )
 
     def start():
-        codex.request("initialize", {"clientInfo": {"name": "chater", "version": "1"},
+        codex.request("initialize", {"clientInfo": {"name": "kuddu", "version": "1"},
                                      "capabilities": {"experimentalApi": True}})
         codex.send({"method": "initialized"})
         chat.start_thread()
@@ -267,7 +267,7 @@ def main():
         try:
             start()
         except BaseException as error:
-            print("chater codex:", error, file=sys.stderr, flush=True)
+            print("kuddu codex:", error, file=sys.stderr, flush=True)
             codex.process.terminate()
 
     threading.Thread(target=guarded, daemon=True).start()
@@ -276,7 +276,7 @@ def main():
             try:
                 chat.handle(json.loads(line))
             except (ValueError, KeyError, urllib.error.URLError, OSError) as error:
-                print("chater codex:", error, file=sys.stderr, flush=True)
+                print("kuddu codex:", error, file=sys.stderr, flush=True)
     except KeyboardInterrupt:
         pass
     finally:

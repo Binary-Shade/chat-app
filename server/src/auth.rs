@@ -11,7 +11,7 @@ use rand::{RngCore, rngs::OsRng};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest, Sha256};
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use uuid::Uuid;
 
 pub fn routes() -> Router<AppState> {
@@ -120,41 +120,52 @@ fn token() -> String {
     hex::encode(bytes)
 }
 
+/// The caller's address: behind our own proxy, the one the proxy saw.
+pub fn client(headers: &HeaderMap, peer: SocketAddr) -> IpAddr {
+    std::env::var_os("KUDDU_BEHIND_PROXY")
+        .and_then(|_| headers.get("x-forwarded-for")?.to_str().ok())
+        .and_then(|seen| seen.rsplit(',').next()?.trim().parse().ok())
+        .unwrap_or_else(|| peer.ip())
+}
+
+/// Counts one try against `key`, and refuses past `limit` a minute.
+pub(crate) async fn attempt(state: &AppState, key: &str, limit: i32) -> Result<(), Error> {
+    sqlx::query("DELETE FROM auth_limits WHERE until_at <= now()")
+        .execute(&state.database)
+        .await?;
+    let attempts: i32 = sqlx::query_scalar(
+        "INSERT INTO auth_limits VALUES ($1,1,now()+interval '1 minute')
+        ON CONFLICT(bucket) DO UPDATE SET attempts=auth_limits.attempts+1 RETURNING attempts",
+    )
+    .bind(digest(key))
+    .fetch_one(&state.database)
+    .await?;
+    if attempts > limit {
+        return Err(BUSY);
+    }
+    Ok(())
+}
+
 async fn credentials(
     state: &AppState,
-    peer: SocketAddr,
+    address: IpAddr,
     input: Input,
 ) -> Result<Credentials, Error> {
     let Json(mut data) = input.map_err(|_| INVALID)?;
     data.email = data.email.trim().to_lowercase();
     data.name = data.name.trim().to_owned();
-    sqlx::query("DELETE FROM auth_limits WHERE until_at <= now()")
-        .execute(&state.database)
-        .await?;
-    for (key, limit) in [
-        (format!("ip:{}", peer.ip()), 40),
-        (format!("email:{}", data.email), 10),
-    ] {
-        let attempts: i32 = sqlx::query_scalar(
-            "INSERT INTO auth_limits VALUES ($1,1,now()+interval '1 minute')
-            ON CONFLICT(bucket) DO UPDATE SET attempts=auth_limits.attempts+1 RETURNING attempts",
-        )
-        .bind(digest(&key))
-        .fetch_one(&state.database)
-        .await?;
-        if attempts > limit {
-            return Err(BUSY);
-        }
-    }
+    attempt(state, &format!("ip:{address}"), 40).await?;
+    attempt(state, &format!("email:{}", data.email), 10).await?;
     Ok(data)
 }
 
 async fn signup(
     State(state): State<AppState>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
     input: Input,
 ) -> Reply {
-    let data = credentials(&state, peer, input).await?;
+    let data = credentials(&state, client(&headers, peer), input).await?;
     let Some((local, domain)) = data.email.split_once('@') else {
         return Err(INVALID);
     };
@@ -190,9 +201,10 @@ async fn signup(
 async fn login(
     State(state): State<AppState>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
     input: Input,
 ) -> Reply {
-    let data = credentials(&state, peer, input).await?;
+    let data = credentials(&state, client(&headers, peer), input).await?;
     let stored: Option<(Uuid, String)> =
         sqlx::query_as("SELECT id, password_hash FROM users WHERE email=$1")
             .bind(&data.email)

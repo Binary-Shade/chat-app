@@ -1,8 +1,8 @@
-# Chater backend development plan
+# Kuddu Chat backend development plan
 
 ## Goal
 
-Replace Chater's mock account, conversation, message, profile, and settings state with a Rust service that supports two real Android clients messaging through a stable HTTPS endpoint. Keep Exact UI declarations in Contract and request orchestration in the app's TypeScript, as described in `build.md`.
+Replace Kuddu Chat's mock account, conversation, message, profile, and settings state with a Rust service that supports two real Android clients messaging through a stable HTTPS endpoint. Keep Exact UI declarations in Contract and request orchestration in the app's TypeScript, as described in `build.md`.
 
 ## Backend shape
 

@@ -134,7 +134,9 @@ async fn announce(state: &AppState, user: Uuid) {
     let peers = sqlx::query_scalar::<_, Uuid>(
         "SELECT DISTINCT other.user_id FROM conversation_members mine
         JOIN conversation_members other USING(conversation_id)
-        WHERE mine.user_id=$1 AND other.user_id<>$1",
+        WHERE mine.user_id=$1 AND other.user_id<>$1
+          AND mine.left_at IS NULL AND other.left_at IS NULL
+          AND NOT blocked_between($1,other.user_id)",
     )
     .bind(user)
     .fetch_all(&state.database)
@@ -159,16 +161,29 @@ async fn typing(state: &AppState, user: Uuid, id: Uuid, active: bool) -> bool {
     let recipients = sqlx::query_scalar::<_, Uuid>(
         "SELECT other.user_id FROM conversation_members mine
          JOIN conversation_members other USING(conversation_id)
-         WHERE mine.user_id=$1 AND mine.conversation_id=$2 AND other.user_id<>$1",
+         WHERE mine.user_id=$1 AND mine.conversation_id=$2 AND other.user_id<>$1
+           AND mine.left_at IS NULL AND other.left_at IS NULL",
     )
     .bind(user)
     .bind(id)
     .fetch_all(&state.database)
     .await;
-    let Ok(peers) = recipients else { return false };
+    let Ok(mut peers) = recipients else {
+        return false;
+    };
     if peers.is_empty() {
         return false;
     }
+    // Typing past a block reaches no one, without closing the writer's socket.
+    let open = sqlx::query_scalar::<_, Uuid>(
+        "SELECT other FROM unnest($2::uuid[]) AS other WHERE NOT blocked_between($1,other)",
+    )
+    .bind(user)
+    .bind(&peers)
+    .fetch_all(&state.database)
+    .await;
+    let Ok(open) = open else { return false };
+    peers = open;
     Event::publish(
         state,
         &peers,

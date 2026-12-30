@@ -1,6 +1,6 @@
 // New chat, new contact, new community and details.
 use Row from "./home.contract"
-use Press, Icon, Header, Pill, Problem, Field, validEmail from "./ui.contract"
+use Press, Icon, Header, Pill, Problem, Field, validEmail, Spans from "./ui.contract"
 use Quiet from "./connect.contract"
 
 type Contact = {
@@ -84,34 +84,38 @@ component NewContactScreen(contacts: Contact[128], startEmail: string, problem: 
           Problem(message=(error != "" ? error : problem))
         Pill(label=(busy ? "Saving…" : "Save contact"), key="save-contact", choose=submit, off=busy)
 
-component NewCommunityScreen(contacts: Contact[128], problem: string, busy: bool, create: action(string, string[128]), leave: action()):
+component NewCommunityScreen(contacts: Contact[128], problem: string, busy: bool, create: action(string, string[128], number), leave: action()):
   state name = ""
   state chosen: string[128] = []
-  derive blank = name.trim() == "" || chosen.length == 0
+  state hours = 0
+  derive blank = name.trim() == ""
+  action last(value: number):
+    hours = value
 
   action edit(v: string):
     name = v
   action toggle(id: string):
     chosen = chosen.includes(id) ? chosen.filter(x => x != id) : chosen.concat([id]).slice(0, 128)
   action submit:
-    if name.trim() != "" && chosen.length > 0:
-      create(name.trim(), chosen)
+    if name.trim() != "":
+      create(name.trim(), chosen, hours)
 
   view:
     column width="100%" height="100%" box-sizing="border-box":
       Header(title="New community", leave=leave)
       column padding="8px 18px 12px 18px" gap=10 flex-shrink=0:
         input class=Field value=name input=edit maxlength=40 placeholder="Community name" aria-label="Community name" testId="community-name"
-        text (chosen.length == 0 ? "Choose who to add" : `${chosen.length} chosen`) testId="chosen" padding="0 6px" font-size=13 color="home.note"
+        Spans(chosen=hours, choose=last)
+        text (chosen.length == 0 ? "Choose who to add, or tap phones after" : `${chosen.length} chosen`) testId="chosen" padding="0 6px" font-size=13 color="home.note"
       list listStyle="none" virtualized=true estimated-item-height=72 flex=1 min-height=0 width="100%":
         for c in contacts key=c.id:
           PersonRow(person=c, key=`member-${c.id}`, choose=toggle, pickable=true, picked=chosen.includes(c.id))
       column gap=8 padding="10px 18px calc(14px + env(safe-area-inset-bottom)) 18px" flex-shrink=0:
         if problem != "":
           Problem(message=problem)
-        Pill(label=(busy ? "Creating…" : "Create community"), key="create-community", choose=submit, off=blank || busy)
+        Pill(label=(busy ? "Creating…" : chosen.length == 0 ? "Create and tap to add" : "Create community"), key="create-community", choose=submit, off=blank || busy)
 
-component DetailsScreen(name: string, photo: string, group: bool, online: bool, email: string, count: number, saved: bool, members: Contact[128], myName: string, myPhoto: string, message: action(), toggleContact: action(), openPerson: action(string), clear: action(), erase: action(), leave: action(), rename: action(string)):
+component DetailsScreen(name: string, photo: string, online: bool, email: string, saved: bool, blocked: bool, gone: bool, message: action(), toggleContact: action(), clear: action(), erase: action(), leave: action(), rename: action(string), block: action(), unblock: action(), report: action()):
   state naming = false
   state given = ""
   action startNaming:
@@ -127,34 +131,35 @@ component DetailsScreen(name: string, photo: string, group: bool, online: bool, 
       naming = false
   view:
     column width="100%" height="100%" box-sizing="border-box":
-      Header(title=(group ? "Community info" : "Contact info"), leave=leave)
+      Header(title="Contact info", leave=leave)
       scroll flex=1 min-height=0 width="100%":
         column width="100%" padding-bottom="calc(16px + env(safe-area-inset-bottom))":
           column align-items="center" padding="16px 18px 20px 18px":
             image photo alt="" width=96 height=96 border-radius=48 object-fit="cover"
             text name testId="detail-name" margin-top=12 text-align="center" font-size=20 font-weight=600 line-height=1.3 color="home.ink"
-            text (group ? `${count} ${count == 1 ? "member" : "members"}` : email) testId="detail-line" margin-top=4 text-align="center" font-size=13 color="home.time"
-            if !group && online:
+            text email testId="detail-line" margin-top=4 text-align="center" font-size=13 color="home.time"
+            if online:
               text "online" margin-top=2 font-size=12 color="home.time"
-          if group:
-            text "Members" role="heading" aria-level=3 padding="4px 18px" font-size=15.5 font-weight=600 color="home.ink"
-            row width="100%" height=72 padding="0 18px" box-sizing="border-box" align-items="center" gap=12:
-              image myPhoto alt="" width=48 height=48 border-radius=24 object-fit="cover" flex-shrink=0
-              column flex=1 min-width=0 gap=4:
-                text myName font-size=15.5 font-weight=600 color="home.ink"
-                text "You" font-size=12 color="home.time"
-            for m in members key=m.id:
-              PersonRow(person=m, key=`person-${m.id}`, choose=openPerson)
-          else:
             column padding="0 18px":
+              if gone:
+                text "This account was deleted." testId="detail-gone" margin="4px 0 10px 0" text-align="center" font-size=13 color="home.note"
               Pill(label="Message", key="message", choose=message)
-              if saved && naming:
+              if gone:
+                view
+              elif saved && naming:
                 input value=given input=writeName autofocus=true maxlength=40 placeholder="Name" aria-label="Contact name" testId="contact-name" height=48 margin="8px 0" padding="0 16px" border="none" border-radius=14 background-color="home.field" font-size=16 color="home.ink"
                 Pill(label="Save name", key="save-name", choose=keepName, off=(given.trim() == ""))
                 Quiet(label="Cancel", key="cancel-name", choose=stopNaming)
               elif saved:
                 Quiet(label="Edit name", key="edit-name", choose=startNaming)
-              Quiet(label=(saved ? "Remove contact" : "Add to contacts"), key="toggle-contact", choose=toggleContact)
+              if !gone:
+                Quiet(label=(saved ? "Remove contact" : "Add to contacts"), key="toggle-contact", choose=toggleContact)
           column padding="8px 18px 0 18px":
             Quiet(label="Clear chat history", key="clear-chat", choose=clear)
             Quiet(label="Delete chat", key="delete-chat", choose=erase)
+            if !gone:
+              if blocked:
+                Quiet(label="Unblock", key="unblock", choose=unblock)
+              else:
+                Quiet(label="Block", key="block", choose=block)
+              Quiet(label="Report", key="report", choose=report)

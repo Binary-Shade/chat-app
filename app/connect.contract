@@ -83,12 +83,12 @@ component PhonesKnocking():
       view width=30 height=52 box-sizing="border-box" border-radius=8 border-width=2 border-style="solid" border-color="home.icon" animation="knockRight 1600ms ease-in-out infinite"
       view position="absolute" left=54 top=0 width=12 height=12 border-radius=6 background-color="badge.fill" opacity=0 animation="spark 1600ms ease-out infinite"
 
-component NearbyRow(peer: Peer, pick: action(string)):
+component NearbyRow(peer: Peer, pick: action(string), word: string = "Connect"):
   view:
-    button class=Press press=pick(peer.id) testId=peer.id aria-label=`Connect with ${peer.name}` appearance="none" width="100%" box-sizing="border-box" height=64 padding="0 18px" border="none" background-color="transparent" display="flex" flex-direction="row" align-items="center" gap=12 animation=(peer.order == 0 ? "lift 320ms ease-out 80ms both" : peer.order == 1 ? "lift 320ms ease-out 160ms both" : "lift 320ms ease-out 240ms both"):
+    button class=Press press=pick(peer.id) testId=peer.id aria-label=`${word} ${peer.name}` appearance="none" width="100%" box-sizing="border-box" height=64 padding="0 18px" border="none" background-color="transparent" display="flex" flex-direction="row" align-items="center" gap=12 animation=(peer.order == 0 ? "lift 320ms ease-out 80ms both" : peer.order == 1 ? "lift 320ms ease-out 160ms both" : "lift 320ms ease-out 240ms both"):
       image peer.photo alt="" width=44 height=44 border-radius=22 object-fit="cover" flex-shrink=0
       text peer.name flex=1 min-width=0 text-align="left" font-size=15.5 font-weight=600 color="home.ink"
-      text "Connect" font-size=13 font-weight=700 color="home.ink"
+      text word font-size=13 font-weight=700 color="home.ink"
 
 component Confetti():
   state angles: number[12] = [0, 30, 60, 90, 120, 150, 180, 210, 240, 270, 300, 330]
@@ -120,8 +120,15 @@ component Quiet(label: string, key: string, choose: action()):
     button class=Press press=choose testId=key appearance="none" width="100%" height=48 padding=0 border="none" background-color="transparent" display="flex" align-items="center" justify-content="center":
       text label font-size=15 font-weight=600 color="home.ink"
 
-// `phase` is "looking", "found", "asked" (they want to connect), "waiting" or "connected".
-component ConnectScreen(phase: string, myPhoto: string, found: Peer[1], nearby: Peer[8], sensor: bool, felt: bool, problem: string, pick: action(string), offer: action(), accept: action(), reject: action(), hello: action(), leave: action()):
+// `phase` is "looking", "found", "asked" (they want to connect), "waiting", "connected",
+// "invited" (into `circle`) or "joined".
+component ConnectScreen(phase: string, myPhoto: string, found: Peer[1], nearby: Peer[8], sensor: bool, felt: bool, problem: string, circle: string, codeProblem: string, pick: action(string), offer: action(), accept: action(), reject: action(), hello: action(), join: action(string), leave: action()):
+  state code = ""
+  action writeCode(v: string):
+    code = v
+  action useCode:
+    if code.trim() != "":
+      join(code.trim())
   view:
     column width="100%" height="100%" box-sizing="border-box":
       Header(title="Connect", leave=leave)
@@ -139,13 +146,19 @@ component ConnectScreen(phase: string, myPhoto: string, found: Peer[1], nearby: 
                 text "Nearby" role="heading" aria-level=2 padding="4px 18px" font-size=15.5 font-weight=600 color="home.ink"
                 for p in nearby key=p.id:
                   NearbyRow(peer=p, pick=pick)
+            column width="100%" box-sizing="border-box" gap=10 padding="22px 18px 0 18px":
+              text "Have an invite code?" font-size=15.5 font-weight=600 color="home.ink"
+              input value=code input=writeCode maxlength=120 placeholder="Code or invite link" aria-label="Invite code" testId="join-code" height=48 box-sizing="border-box" padding="0 18px" border="none" border-radius=24 background-color="home.field" font-family="family.ui" font-size=16 color="home.ink"
+              if codeProblem != "":
+                Problem(message=codeProblem)
+              Pill(label="Join", key="join", choose=useCode, off=(code.trim() == ""))
           else:
             for p in found key=p.id:
               column width="100%" align-items="center":
-                Meeting(mine=myPhoto, theirs=p.photo, waiting=(phase == "waiting"), linked=(phase == "connected"))
+                Meeting(mine=myPhoto, theirs=p.photo, waiting=(phase == "waiting"), linked=(phase == "connected" || phase == "joined"))
                 column width="100%" box-sizing="border-box" align-items="center" gap=6 padding="8px 28px 0 28px" animation="lift 360ms ease-out 420ms both":
-                  text (phase == "connected" ? "You're connected" : p.name) testId="peer-name" role="status" text-align="center" font-size=24 font-weight=700 color="home.ink"
-                  text (phase == "connected" ? `${p.name} is now in your contacts.` : phase == "waiting" ? "Waiting for them to accept…" : phase == "asked" ? "Wants to connect with you." : "Is this who you tapped?") testId="connect-note" text-align="center" font-size=14 color="home.note"
+                  text (phase == "connected" ? "You're connected" : phase == "invited" ? `Join ${circle}?` : phase == "joined" ? "You're in!" : p.name) testId="peer-name" role="status" text-align="center" font-size=24 font-weight=700 color="home.ink"
+                  text (phase == "connected" ? `${p.name} is now in your contacts.` : phase == "waiting" ? "Waiting for them to accept…" : phase == "asked" ? "Wants to connect with you." : phase == "invited" ? `${p.name} is inviting you.` : phase == "joined" ? `Say hello to ${circle}.` : "Is this who you tapped?") testId="connect-note" text-align="center" font-size=14 color="home.note"
                   column width="100%" align-items="stretch" gap=6 margin-top=22:
                     if problem != "":
                       Problem(message=problem)
@@ -153,9 +166,11 @@ component ConnectScreen(phase: string, myPhoto: string, found: Peer[1], nearby: 
                       Pill(label="Connect", key="connect-offer", choose=offer)
                     if phase == "asked":
                       Pill(label="Accept", key="connect-accept", choose=accept)
-                    if phase == "connected":
-                      Pill(label="Say hello", key="connect-hello", choose=hello)
-                    if phase == "connected":
+                    if phase == "invited":
+                      Pill(label="Join", key="connect-accept", choose=accept)
+                    if phase == "connected" || phase == "joined":
+                      Pill(label=(phase == "joined" ? "Open chat" : "Say hello"), key="connect-hello", choose=hello)
+                    if phase == "connected" || phase == "joined":
                       Quiet(label="Done", key="connect-done", choose=leave)
                     else:
-                      Quiet(label=(phase == "waiting" ? "Cancel" : phase == "asked" ? "Decline" : "Not them"), key="connect-reject", choose=reject)
+                      Quiet(label=(phase == "waiting" ? "Cancel" : phase == "asked" ? "Decline" : phase == "invited" ? "Not now" : "Not them"), key="connect-reject", choose=reject)

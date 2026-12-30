@@ -44,3 +44,17 @@ component Pill(label: string, key: string, choose: action(), off: bool = false):
 component Problem(message: string):
   view:
     text message testId="error" role="alert" padding="0 6px" font-size=13 line-height=1.4 color="text.danger"
+
+component Span(label: string, hours: number, chosen: number, choose: action(number)):
+  view:
+    button class=Press press=choose(hours) testId=`lasts-${hours}` aria-pressed=(hours == chosen) appearance="none" flex=1 height=40 padding=0 border="none" border-radius=20 background-color=(hours == chosen ? "home.button" : "home.field") display="flex" align-items="center" justify-content="center":
+      text label font-size=13 font-weight=600 color=(hours == chosen ? "home.buttonInk" : "home.ink")
+
+// How long a community lasts, in hours from now; 0 is for good.
+component Spans(chosen: number, choose: action(number)):
+  view:
+    row testId="spans" width="100%" gap=6:
+      Span(label="No end", hours=0, chosen=chosen, choose=choose)
+      Span(label="1 day", hours=24, chosen=chosen, choose=choose)
+      Span(label="3 days", hours=72, chosen=chosen, choose=choose)
+      Span(label="1 week", hours=168, chosen=chosen, choose=choose)

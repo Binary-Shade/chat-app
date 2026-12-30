@@ -1,14 +1,19 @@
-// Chater. Everything shown comes from the server.
+// Kuddu Chat. Everything shown comes from the server.
 use EmptyState from "exact:content"
 use ChatScreen, Message, Reaction from "./chat.contract"
 use Chat, Stories, Loading, LoadError, ConversationRow, BottomBar, MenuItem, Story, Backdrop, Soft, menuIn, popIn, Frost from "./home.contract"
 use Icon, Press, validEmail from "./ui.contract"
-use ProfileScreen, NameScreen from "./profile.contract"
+use ProfileScreen, NameScreen, DeleteAccountScreen from "./profile.contract"
 use AuthScreen from "./auth.contract"
 use Contact, NewChatScreen, NewContactScreen, NewCommunityScreen, DetailsScreen from "./screens.contract"
+use CommunityScreen from "./community.contract"
 use AddStoryScreen, StoryScreen, StoryViewScreen from "./stories.contract"
 use ConnectScreen, Peer from "./connect.contract"
+use GatherScreen from "./circles.contract"
 use bumps, Bump from "local/bump"
+use saves, Saving from "local/gallery"
+use WallScreen, ViewerScreen, SaveStatus, Wall, Shot, Upload from "./wall.contract"
+use RecapScreen, Recap, Kept from "./recap.contract"
 use PushSubscription, subscribePush from "@exact/notifications"
 
 font "Plus Jakarta Sans" = "assets/fonts/PlusJakartaSans.ttf"
@@ -17,6 +22,10 @@ routes nav:
   tab chats "/":
     chat "/chat/:id"
     info "/chat/:id/info"
+    gather "/chat/:id/add"
+    photos "/chat/:id/photos"
+    shot "/chat/:id/photos/:shot"
+    recap "/chat/:id/recap"
     compose "/new"
     contact "/contacts/new"
     community "/communities/new"
@@ -27,6 +36,7 @@ routes nav:
     connect "/connect"
   tab settings "/settings"
     rename "/settings/name"
+    erasing "/settings/delete"
 
 type LiveEvent = {
   kind: string,
@@ -37,6 +47,8 @@ type LiveEvent = {
   typing: bool = false,
   name: string = "",
   request_id: string? = none,
+  // The community an invitation is into.
+  circle: string = "",
 }
 source events() -> LiveEvent:
   url "wss://192.168.1.2:8787/v1/ws"
@@ -107,6 +119,23 @@ type Ask = {
   id: string,
   incoming: bool,
   peer: Peer,
+  // Set for an invitation: the community's name and ID.
+  circle: string,
+  community: string,
+}
+
+type Viewport = {
+  width: number,
+  height: number,
+  prefersReducedMotion: bool,
+}
+
+type Invite = {
+  chat: string,
+  code: string,
+  link: string,
+  qr: string,
+  error: string,
 }
 
 type Lobby = {
@@ -179,6 +208,9 @@ component App:
   // The chat whose options are open, and the step: "menu", "clear" or "delete".
   state actingOn = ""
   state actingStep = ""
+  // The member the dialog is about.
+  state actingPerson = ""
+  state actingName = ""
   state changeProblem = ""
   state storyPath = ""
   state storyKind = ""
@@ -199,7 +231,8 @@ component App:
   // Each change on the server raises `wanted`; one read runs at a time.
   state wanted = 0
   state taken = ""
-  derive openId = top(nav).name == "chat" || top(nav).name == "info" ? top(nav).params.id : ""
+  derive onPhotos = top(nav).name == "photos" || top(nav).name == "shot"
+  derive openId = top(nav).name == "chat" || top(nav).name == "info" || top(nav).name == "gather" || top(nav).name == "recap" || onPhotos ? top(nav).params.id : ""
   derive want = `${wanted}:${openId}`
   task syncing when signedIn && want != taken && !pending(inbox) key=`${want}:${pending(inbox)}`:
     after(1, sync)
@@ -222,12 +255,25 @@ component App:
           offline = false
           loadFailed = false
           loading = false
+          let was = openId
+          // Who is in the open community and who runs it, before and after this read.
+          let before = match chats.filter(c => c.id == openId && c.group).at(0) { case some(c) => `${c.members} ${c.admin}`, case none => "" }
+          let after = match r.chats.filter(c => c.id == openId).at(0) { case some(c) => `${c.members} ${c.admin}`, case none => "" }
           chats = r.chats
+          // I was removed from it, or left it on another phone.
+          let gone = before != "" && after == "" ? was : ""
+          if gone != "":
+            if top(nav).name == "info":
+              nav = back(back(nav))
+            elif top(nav).name == "chat":
+              nav = back(nav)
+          if before != "" && after != "" && before != after:
+            send rostered = groupMembers(was, myId)
           // The open chat goes last, so it is the last to be dropped.
           let older = messages.filter(x => x.chat != r.chat && r.others.filter(o => o.chat == x.chat).length == 0)
           let ofOpen = r.chat != "" ? r.messages : messages.filter(x => x.chat == r.chat)
           let merged = older.concat(r.others).concat(ofOpen)
-          let kept = merged.slice(-512)
+          let kept = merged.filter(x => x.chat != gone).slice(-512)
           messages = kept
           saved = keepable(kept)
           // Someone used a reaction added since the list was read.
@@ -338,7 +384,7 @@ component App:
         elif e.kind == "story.changed":
           refreshPeople()
         elif e.kind.startsWith("connect."):
-          heard(e.kind, e.user_id, e.name, match e.request_id { case some(id) => id, case none => "" }, e.conversation_id)
+          heard(e.kind, e.user_id, e.name, match e.request_id { case some(id) => id, case none => "" }, e.conversation_id, e.circle)
         else:
           if e.kind == "message.created" && e.conversation_id == typingChat && e.user_id != myId:
             typingChat = ""
@@ -402,6 +448,146 @@ component App:
   // The message just sent, which slides into the thread.
   state fresh = ""
   resource time = exactTime()
+  resource screen = exactViewport() as shape Viewport
+
+  // The open community's photos, read again whenever a message arrives.
+  state wall: Wall[1] = []
+  state wallAsked = ""
+  mutation walled as shape Wall then wallLoaded
+  derive wallShots = match wall.filter(w => w.chat == openId).at(0) { case some(w) => w.shots, case none => [] }
+  derive wallKey = match chats.filter(c => c.id == openId && c.group).at(0) { case some(c) => `${c.id}:${c.seq}`, case none => "" }
+  derive wantsWall = wallKey != "" && (top(nav).name == "info" || top(nav).name == "photos" || top(nav).name == "recap")
+  task wallNeeded when signedIn && wantsWall && wallAsked != wallKey key=wallKey:
+    after(1, loadWall)
+  action loadWall:
+    wallAsked = wallKey
+    send walled = circlePhotos(openId, myId, time.utcOffset, time.epochAtZero + performanceNow())
+  action wallLoaded:
+    match walled:
+      some(w):
+        // A failed read leaves what was already shown.
+        if w.ok || wall.filter(x => x.chat == w.chat && x.ok).length == 0:
+          wall = [w]
+      none:
+        wallAsked = ""
+  // The wall's cover moves through the newest photos.
+  state coverAt = 0
+  task coverTurning when top(nav).name == "photos" && wallShots.length > 1 && !screen.prefersReducedMotion key=coverAt:
+    after(3800, turnCover)
+  action turnCover:
+    coverAt = coverAt >= min(wallShots.length, 5) - 1 ? 0 : coverAt + 1
+  action openPhotos(chat: string):
+    coverAt = 0
+    wallAsked = ""
+    photoProblem = ""
+    nav = push(nav, path("photos", chat))
+  // The pictures the pager opened with, held so that a new arrival does not move it.
+  state album: Shot[500] = []
+  action openShot(chat: string, shot: string):
+    album = wallShots
+    nav = push(nav, path("shot", chat, shot))
+
+  // Photos on their way up, one at a time.
+  state queue: Upload[10] = []
+  state queued = 0
+  state photoProblem = ""
+  mutation wallPosted as shape Sent then wallSent
+  action addPhotos(chat: string, files: Picked[]):
+    if queue.length == 0:
+      let fits = files.filter(f => f.size <= 15000000).slice(0, 10)
+      let next = fits.map(f => Upload(chat=chat, path=f.path, kind=f.type))
+      photoProblem = fits.length < min(files.length, 10) ? "Photos over 15 MB were left out." : files.length > 10 ? "Only the first 10 were added." : ""
+      queued = next.length
+      queue = next
+  // The first in the queue goes up; its answer takes it off, which starts the next.
+  task uploadNext when queue.length > 0 key=queue.length:
+    after(1, sendNext)
+  action sendNext:
+    match queue.at(0):
+      some(u):
+        send wallPosted = sendPhoto(u.chat, `${floor(time.epochAtZero + performanceNow())}-w-${sent}`, u.path, u.kind, "")
+        sent = sent + 1
+      none:
+        queued = 0
+  action wallSent:
+    match wallPosted:
+      some(r):
+        if !r.ok:
+          photoProblem = "Some photos couldn't be added."
+      none:
+        photoProblem = "Some photos couldn't be added."
+    queue = queue.slice(1, 10)
+    // Each one shows on the wall as soon as it is up.
+    wanted = wanted + 1
+
+  // Saving to the phone's gallery, which carries on whichever screen is up.
+  state saveJob = 0
+  state saveUrls = ""
+  state saveAlbum = ""
+  resource saving = saves(job=`${saveJob}`, urls=saveUrls, album=saveAlbum) when saveUrls != "" as shape Saving else empty()
+  action savePhotos(album: string, urls: string):
+    if saveUrls == "" && urls != "":
+      saveJob = saveJob + 1
+      saveAlbum = album
+      saveUrls = urls
+  task saveShown when saveUrls != "" && saving.total > 0 && !saving.running key=saveJob:
+    after(2600, clearSave)
+  action clearSave:
+    saveUrls = ""
+
+  // The story of a community that has ended.
+  state recaps: Recap[1] = []
+  state keptResult: Kept[1] = []
+  // Communities whose story has opened by itself, which it does once.
+  state recapSeen = "," persist
+  // The card of the story that is up. The first two move on by themselves.
+  state recapCard = 0
+  task recapTurning when top(nav).name == "recap" && recapCard < 2 && recaps.filter(r => r.ok).length > 0 key=recapCard:
+    after(6000, recapNext)
+  action recapNext:
+    if recapCard < 4:
+      recapCard = recapCard + 1
+  action recapBack:
+    if recapCard > 0 && recapCard < 4:
+      recapCard = recapCard - 1
+    else:
+      nav = back(nav)
+  mutation recapped as shape Recap then recapLoaded
+  mutation keeping as shape Kept then keptPeople
+  derive unseen = match chats.filter(c => c.id == openId && c.group && c.ended && top(nav).name == "chat").at(0) { case some(c) => (recapSeen.includes(`,${c.id},`) ? "" : c.id), case none => "" }
+  task recapDue when signedIn && unseen != "" key=unseen:
+    after(700, showUnseen)
+  action showUnseen:
+    openRecap(unseen)
+  action openRecap(chat: string):
+    let seen = recapSeen.includes(`,${chat},`) ? recapSeen : `${recapSeen}${chat},`
+    recaps = []
+    keptResult = []
+    recapCard = 0
+    wallAsked = ""
+    recapSeen = seen
+    nav = push(nav, path("recap", chat))
+    send recapped = circleRecap(chat)
+    send rostered = groupMembers(chat, myId)
+  action recapAgain:
+    send recapped = circleRecap(openId)
+  action recapLoaded:
+    match recapped:
+      some(r):
+        recaps = [r]
+      none:
+        recaps = []
+  action keepChosen(chosen: string):
+    send keeping = keepPeople(openId, chosen)
+  action keptPeople:
+    match keeping:
+      some(k):
+        keptResult = [k]
+        refreshPeople()
+      none:
+        keptResult = [Kept(ok=false, count=0, error="Could not save your contacts.")]
+  action finishRecap:
+    nav = back(nav)
   // Connecting by tap: "looking", "found", "asked", "waiting" or "connected".
   state linkPhase = "looking"
   state linkPeer: Peer[1] = []
@@ -409,12 +595,26 @@ component App:
   state linkChat = ""
   state linkProblem = ""
   state around: Peer[8] = []
+  state linkCircle = ""
+  state codeProblem = ""
+  // While adding by tap: invited and not yet in, and who came in last.
+  state asking: Peer[8] = []
+  state arrived: Peer[1] = []
+  state gatherNote = ""
+  // Whether the community being made is to be filled by tapping.
+  state tapAfter = false
+  state invites: Invite[1] = []
+  state copied = false
   state lobbyOn = false
   state lobbyBeat = 0
   state feltBumps = 0
   state feltTap = false
   derive onConnect = top(nav).name == "connect"
-  resource motion = bumps() when top(nav).name == "connect" as shape Bump else empty()
+  // Adding people to a community by tapping their phones.
+  derive onGather = top(nav).name == "gather"
+  derive nearbyOpen = onConnect || onGather
+  derive hosting = onGather ? top(nav).params.id : ""
+  resource motion = bumps() when top(nav).name == "connect" || top(nav).name == "gather" as shape Bump else empty()
   derive shown = chats.filter(c => !onlyUnread || c.unread > 0).map(c => c with { typing: c.id == typingChat })
   derive found = chats.filter(c => matches(c, query))
   action switchMode:
@@ -529,6 +729,14 @@ component App:
     roster = []
     rosterChat = ""
     rosterAsked = ""
+    wall = []
+    wallAsked = ""
+    album = []
+    queue = []
+    queued = 0
+    saveUrls = ""
+    recaps = []
+    keptResult = []
     typingChat = ""
     myTyping = ""
     lobbyOn = false
@@ -560,10 +768,11 @@ component App:
     if !pending(opened):
       startProblem = ""
       send opened = openChat(myId, email, time.utcOffset, time.epochAtZero + performanceNow())
-  action createCommunity(name: string, members: string[128]):
+  action createCommunity(name: string, members: string[128], hours: number):
     if !pending(opened):
       startProblem = ""
-      send opened = createGroup(myId, name, members, time.utcOffset, time.epochAtZero + performanceNow())
+      tapAfter = members.length == 0
+      send opened = createGroup(myId, name, members, hours, time.utcOffset, time.epochAtZero + performanceNow())
   action chatOpened:
     match opened:
       some(r):
@@ -572,7 +781,13 @@ component App:
           some(c):
             if chats.filter(x => x.id == c.id).length == 0:
               chats = r.chat.concat(chats).slice(0, 256)
-            if top(nav).name == "compose" || top(nav).name == "community" || top(nav).name == "info":
+            if top(nav).name == "community" && tapAfter:
+              asking = []
+              arrived = []
+              feltBumps = motion.count
+              nav = push(replace(nav, path("chat", c.id)), path("gather", c.id))
+              send rostered = groupMembers(c.id, myId)
+            elif top(nav).name == "compose" || top(nav).name == "community" || top(nav).name == "info":
               nav = replace(nav, path("chat", c.id))
           none:
             startProblem = r.error
@@ -620,17 +835,17 @@ component App:
     feltBumps = motion.count
     nav = push(nav, "/connect")
   // Being on the screen is what makes me visible to others, so it is renewed while there.
-  task lobbyEnter when signedIn && onConnect && !lobbyOn:
+  task lobbyEnter when signedIn && nearbyOpen && !lobbyOn:
     after(1, enterLobby)
   action enterLobby:
     lobbyOn = true
-    send lobby = connectOpen()
-  task lobbyRenew when lobbyOn && onConnect key=lobbyBeat:
+    send lobby = connectOpen(hosting)
+  task lobbyRenew when lobbyOn && nearbyOpen key=lobbyBeat:
     after(15000, renewLobby)
   action renewLobby:
     lobbyBeat = lobbyBeat + 1
-    send lobby = connectOpen()
-  task lobbyExit when lobbyOn && !onConnect:
+    send lobby = connectOpen(hosting)
+  task lobbyExit when lobbyOn && !nearbyOpen:
     after(1, leaveLobby)
   action leaveLobby:
     if linkRequest != "":
@@ -644,27 +859,65 @@ component App:
     linkPeer = []
     linkRequest = ""
     linkProblem = ""
+    linkCircle = ""
+    codeProblem = ""
+    asking = []
+    arrived = []
+    gatherNote = ""
   action lobbySynced:
     match lobby:
       some(r):
-        if r.ok && onConnect:
+        if r.ok && onGather:
+          around = r.nearby
+          asking = r.requests.filter(q => !q.incoming && q.community == hosting).map(q => q.peer)
+        elif r.ok && onConnect:
           around = r.nearby
           match r.requests.filter(q => q.incoming).at(0):
             some(q):
-              if linkPhase != "connected":
+              if linkPhase != "connected" && linkPhase != "joined":
                 linkPeer = [q.peer]
                 linkRequest = q.id
-                linkPhase = "asked"
+                linkCircle = q.circle
+                linkChat = q.community
+                linkPhase = q.circle != "" ? "invited" : "asked"
             none:
               linkProblem = linkProblem
       none:
         linkProblem = "Could not look for people nearby."
-  action heard(kind: string, user: string, name: string, request: string, chat: string):
+  action heard(kind: string, user: string, name: string, request: string, chat: string, circle: string):
     let listed = around.filter(p => p.id == user).at(0)
     let them = match listed { case some(p) => p, case none => Peer(id=user, name=name, email="", photo="assets/avatars/luffy.jpg", order=0) }
     if kind == "connect.nearby":
-      if onConnect:
-        send lobby = connectOpen()
+      if nearbyOpen:
+        send lobby = connectOpen(hosting)
+    elif kind == "connect.invited":
+      if onConnect && linkPhase != "connected" && linkPhase != "joined":
+        linkPeer = [them]
+        linkRequest = request
+        linkCircle = circle
+        linkChat = chat
+        linkPhase = "invited"
+        linkProblem = ""
+        feltTap = false
+    elif kind == "connect.inviting":
+      if onGather && chat == hosting:
+        let others = asking.filter(p => p.id != user)
+        asking = others.concat([them]).slice(0, 8)
+        gatherNote = ""
+        feltTap = false
+    elif kind == "connect.joined":
+      let others = asking.filter(p => p.id != user)
+      asking = others
+      wanted = wanted + 1
+      if onGather && chat == hosting:
+        arrived = [them]
+        send rostered = groupMembers(chat, myId)
+    elif kind == "connect.member":
+      feltTap = false
+      if onGather:
+        gatherNote = `${name} is already in.`
+      elif onConnect:
+        codeProblem = `You're already in ${name}'s community.`
     elif kind == "connect.matched":
       if onConnect && linkPhase == "looking":
         linkPeer = [them]
@@ -685,9 +938,12 @@ component App:
         linkChat = chat
         linkPhase = "connected"
         linkProblem = ""
-    elif kind == "connect.cancelled" && request == linkRequest && linkPhase != "connected":
+    elif kind == "connect.cancelled" && onGather:
+      let others = asking.filter(p => p.id != user)
+      asking = others
+    elif kind == "connect.cancelled" && request == linkRequest && linkPhase != "connected" && linkPhase != "joined":
       resetLink()
-  task jolted when onConnect && linkPhase == "looking" && motion.count > 0 && motion.count != feltBumps key=motion.count:
+  task jolted when (onConnect && linkPhase == "looking" || onGather) && motion.count > 0 && motion.count != feltBumps key=motion.count:
     after(1, felt)
   action felt:
     feltBumps = motion.count
@@ -697,6 +953,10 @@ component App:
     after(3000, forgetTap)
   action forgetTap:
     feltTap = false
+  // The admin picking someone from the list invites them.
+  action invitePeer(id: string):
+    gatherNote = ""
+    send asked = connectAsk(id)
   action pickPeer(id: string):
     let picked = around.filter(p => p.id == id).slice(0, 1)
     linkPeer = picked
@@ -714,13 +974,19 @@ component App:
   action askDone:
     match asked:
       some(r):
-        if r.ok && linkPhase == "waiting":
+        if onGather:
+          if !r.ok && !r.pending:
+            gatherNote = r.error
+        elif r.ok && linkRequest == r.id:
+          // The invitation it became was heard first.
+          linkProblem = ""
+        elif r.ok && linkPhase == "waiting":
           linkRequest = r.id
         elif r.ok:
           send dropped = connectDrop(r.id)
         elif r.pending:
           // They asked first: show their request.
-          send lobby = connectOpen()
+          send lobby = connectOpen(hosting)
         else:
           linkPhase = "found"
           linkProblem = r.error
@@ -735,7 +1001,7 @@ component App:
         if r.ok:
           linkRequest = ""
           linkChat = r.chat
-          linkPhase = "connected"
+          linkPhase = linkPhase == "invited" ? "joined" : "connected"
           wanted = wanted + 1
           refreshPeople()
         else:
@@ -749,7 +1015,7 @@ component App:
       send dropped = connectDrop(linkRequest)
     resetLink()
   // A request lasts a minute on the server, which does not report its end.
-  task linkExpires when onConnect && (linkPhase == "waiting" || linkPhase == "asked") key=linkRequest:
+  task linkExpires when onConnect && (linkPhase == "waiting" || linkPhase == "asked" || linkPhase == "invited") key=linkRequest:
     after(60000, resetLink)
   action sayHello:
     nav = replace(nav, path("chat", linkChat))
@@ -968,6 +1234,25 @@ component App:
     actingOn = id
     actingStep = "menu"
     showModal("chat-actions")
+  mutation closedCircle as shape Done then circleClosed
+  action chooseClose:
+    actingStep = "close"
+  action confirmClose:
+    close("chat-actions")
+    actingStep = ""
+    communityProblem = ""
+    send closedCircle = closeCircle(actingOn)
+  action circleClosed:
+    wanted = wanted + 1
+    match closedCircle:
+      some(r):
+        if r.ok:
+          // Its story opens at once for whoever closed it.
+          openRecap(actingOn)
+        else:
+          communityProblem = r.error
+      none:
+        communityProblem = "Could not close the community."
   action askClear(id: string):
     actingOn = id
     actingStep = "clear"
@@ -976,6 +1261,167 @@ component App:
     actingOn = id
     actingStep = "delete"
     showModal("chat-actions")
+  action chooseQuit:
+    actingStep = "leave"
+  // What the admin can do about one member.
+  action manageMember(chat: string, person: string, name: string):
+    actingOn = chat
+    actingPerson = person
+    actingName = name
+    actingStep = "member"
+    showModal("chat-actions")
+  action choosePromote:
+    actingStep = "promote"
+  action chooseRemove:
+    actingStep = "remove"
+  // Blocking and reporting, started from a chat.
+  state actingMessage = ""
+  state safetyProblem = ""
+  state reasons: string[4] = ["Spam", "Harassment or bullying", "Inappropriate content", "Something else"]
+  mutation guarded as shape Done queue then guardedDone
+  mutation reported as shape Done queue then reportedDone
+  action askBlock(chat: string, person: string, name: string):
+    actingOn = chat
+    actingPerson = person
+    actingName = name
+    actingStep = "block"
+    showModal("chat-actions")
+  action confirmBlock:
+    close("chat-actions")
+    actingStep = ""
+    safetyProblem = ""
+    chats = chats.map(c => c.id == actingOn ? c with { blocked: true, online: false, typing: false } : c)
+    send guarded = setBlocked(actingPerson, true)
+  action unblock(chat: string, person: string):
+    safetyProblem = ""
+    chats = chats.map(c => c.id == chat ? c with { blocked: false } : c)
+    send guarded = setBlocked(person, false)
+  action guardedDone:
+    wanted = wanted + 1
+    match guarded:
+      some(r):
+        safetyProblem = r.error
+      none:
+        safetyProblem = "Could not reach Kuddu Chat. Try again."
+  action askReport(chat: string, person: string, name: string, message: string):
+    actingOn = chat
+    actingPerson = person
+    actingName = name
+    actingMessage = message
+    safetyProblem = ""
+    actingStep = "report"
+    showModal("chat-actions")
+  // A message is reported by its ID; the server knows who sent it.
+  action reportMessage(chat: string, message: string):
+    askReport(chat, "", "this message", message)
+  action sendReport(reason: string):
+    safetyProblem = ""
+    send reported = report(actingPerson, actingMessage, reason)
+  action reportedDone:
+    match reported:
+      some(r):
+        safetyProblem = r.error
+        if r.ok && actingStep == "report":
+          actingStep = "reported"
+      none:
+        safetyProblem = "Could not send the report. Try again."
+
+  // Deleting my account, with the password.
+  state eraseProblem = ""
+  mutation erasedAccount as shape Done then accountErased
+  action openErase:
+    eraseProblem = ""
+    nav = push(nav, "/settings/delete")
+  action eraseAccount(password: string):
+    if !pending(erasedAccount):
+      eraseProblem = ""
+      send erasedAccount = deleteAccount(password)
+  action accountErased:
+    match erasedAccount:
+      some(r):
+        if r.ok:
+          nav = back(nav)
+          // The token is gone, so this answers signed out and clears the app.
+          restore()
+        else:
+          eraseProblem = r.error
+      none:
+        eraseProblem = "Could not reach Kuddu Chat. Try again."
+
+  action openGather(chat: string):
+    resetLink()
+    invites = []
+    copied = false
+    feltBumps = motion.count
+    nav = push(nav, path("gather", chat))
+  mutation coded as shape Invite then codeRead
+  action loadCode(chat: string):
+    if invites.filter(x => x.chat == chat).length == 0:
+      send coded = inviteCode(chat, false)
+  action renewCode(chat: string):
+    copied = false
+    send coded = inviteCode(chat, true)
+  action codeRead:
+    match coded:
+      some(r):
+        invites = [r]
+      none:
+        invites = []
+  action copyInvite(name: string):
+    match invites.at(0):
+      some(i):
+        copyText(`Join ${name} on Kuddu Chat. Code: ${i.code}. ${i.link}`)
+        copied = true
+      none:
+        copied = false
+  mutation entered as shape Accepted then enteredDone
+  action joinByCode(code: string):
+    if !pending(entered):
+      codeProblem = ""
+      send entered = joinCommunity(code)
+  action enteredDone:
+    match entered:
+      some(r):
+        codeProblem = r.error
+        if r.ok:
+          wanted = wanted + 1
+          nav = replace(nav, path("chat", r.chat))
+      none:
+        codeProblem = "Please try again."
+  action setEnd(chat: string, hours: number):
+    communityProblem = ""
+    send managed = setCommunityEnd(chat, hours)
+
+  state communityProblem = ""
+  mutation managed as shape Done queue then managedDone
+  action confirmMember:
+    let step = actingStep
+    close("chat-actions")
+    actingStep = ""
+    communityProblem = ""
+    if step == "remove":
+      send managed = removeMember(actingOn, actingPerson)
+    else:
+      send managed = makeAdmin(actingOn, actingPerson)
+  action saveCommunity(chat: string, name: string, about: string):
+    communityProblem = ""
+    send managed = editCommunity(chat, name, about)
+  action changeCommunityPicture(chat: string, file: string, kind: string):
+    communityProblem = ""
+    send managed = setCommunityPicture(chat, file, kind)
+  action addPeople(chat: string, ids: string[128]):
+    communityProblem = ""
+    send managed = addMembers(chat, ids)
+  action managedDone:
+    wanted = wanted + 1
+    match managed:
+      some(r):
+        communityProblem = r.error
+      none:
+        communityProblem = "Could not reach Kuddu Chat. Try again."
+    // A changed picture or name shows with the next read; the members are read here.
+    if openGroup:
+      send rostered = groupMembers(openId, myId)
   action chooseClear:
     actingStep = "clear"
   action chooseErase:
@@ -988,7 +1434,8 @@ component App:
   mutation forgotten as shape Done queue then forgottenDone
   action confirmForget:
     let id = actingOn
-    let remove = actingStep == "delete"
+    let quitting = actingStep == "leave"
+    let remove = actingStep == "delete" || quitting
     close("chat-actions")
     actingStep = ""
     let next = messages.filter(m => m.chat != id)
@@ -1004,7 +1451,11 @@ component App:
         nav = back(nav)
     else:
       chats = chats.map(c => c.id == id ? c with { preview: "No messages yet", time: "", status: "", unread: 0 } : c)
-    send forgotten = forgetChat(id, remove)
+    if quitting:
+      communityProblem = ""
+      send managed = removeMember(id, myId)
+    else:
+      send forgotten = forgetChat(id, remove)
   action forgottenDone:
     match forgotten:
       some(r):
@@ -1076,14 +1527,14 @@ component App:
                 box-sizing="border-box"
                 padding-top="env(safe-area-inset-top)"
                 // Story screens are black up to the top of the phone.
-                background-color=(e.name == "storyNew" || e.name == "storyMine" || e.name == "storyView" ? "story.page" : "home.page")
-                status-bar-style=(e.name == "storyNew" || e.name == "storyMine" || e.name == "storyView" ? "light-content" : "auto")
+                background-color=(e.name == "storyNew" || e.name == "storyMine" || e.name == "storyView" || e.name == "shot" ? "story.page" : "home.page")
+                status-bar-style=(e.name == "storyNew" || e.name == "storyMine" || e.name == "storyView" || e.name == "shot" ? "light-content" : "auto")
                 if e.name == "chats":
                   column width="100%" height="100%" box-sizing="border-box":
                     header display="flex" align-items="center" padding="14px 8px 16px 18px" flex-shrink=0:
                       if connected && !pending(live):
                         text "Live" testId="live-status" font-size=13 color="home.note" margin-right=8
-                      text "Chater" role="heading" aria-level=1 flex=1 font-size=21 font-weight=600 color="home.ink" white-space="nowrap"
+                      text "Kuddu Chat" role="heading" aria-level=1 flex=1 font-size=21 font-weight=600 color="home.ink" white-space="nowrap"
                       button class=Press press=openSearch testId="search-open" aria-label="Search" appearance="none" width=44 height=44 padding=0 border="none" background-color="transparent" display="flex" align-items="center" justify-content="center":
                         Icon(d="M3 11a8 8 0 1 0 16 0a8 8 0 1 0 -16 0M21 21l-4.3-4.3", size=24, line=1.7)
                     if loadFailed && !loading:
@@ -1145,8 +1596,11 @@ component App:
                     rename=openName,
                     setNotify=setNotify,
                     clearCache=clearCache,
-                    logOut=logOut
+                    logOut=logOut,
+                    deleteAccount=openErase
                   )
+                elif e.name == "erasing":
+                  DeleteAccountScreen(problem=eraseProblem, busy=pending(erasedAccount), confirm=eraseAccount, leave=goBack)
                 elif e.name == "rename":
                   NameScreen(draft=nameDraft, edit=editName, save=saveName, leave=goBack)
                 elif e.name == "chat":
@@ -1165,6 +1619,9 @@ component App:
                       older=loadOlder(c.id),
                       typed=typed(c.id),
                       details=openDetails(c.id),
+                      photos=openPhotos(c.id),
+                      recap=openRecap(c.id),
+                      ended=c.ended,
                       people=(rosterChat == c.id ? roster : []),
                       thread=threadOf(c.id, messages, outbox),
                       deliver=deliver(c.id),
@@ -1176,31 +1633,136 @@ component App:
                       catalog=catalog,
                       refreshReactions=refreshReactions,
                       retry=retry,
-                      leave=goBack
+                      leave=goBack,
+                      closed=(c.gone ? "This account was deleted." : c.ended ? "This community has ended." : c.blocked ? `You blocked ${c.name}.` : ""),
+                      blocked=c.blocked,
+                      unblock=unblock(c.id, c.peer),
+                      flag=reportMessage(c.id)
                     )
                 elif e.name == "info":
-                  for c in chats.filter(x => x.id == e.params.id).slice(0, 1) key=c.id:
+                  for c in chats.filter(x => x.id == e.params.id && x.group).slice(0, 1) key=c.id:
+                    CommunityScreen(
+                      name=c.name,
+                      photo=c.photo,
+                      about=c.about,
+                      founded=c.founded,
+                      count=c.members,
+                      admin=c.admin,
+                      me=myId,
+                      myPhoto=myPhoto,
+                      members=(rosterChat == c.id ? roster : []),
+                      problem=communityProblem,
+                      busy=pending(managed),
+                      save=saveCommunity(c.id),
+                      picture=changeCommunityPicture(c.id),
+                      manage=manageMember(c.id),
+                      openPerson=openPerson,
+                      more=holdChat(c.id),
+                      leave=goBack,
+                      ends=c.ends,
+                      ended=c.ended,
+                      setEnd=setEnd(c.id),
+                      addPeople=openGather(c.id),
+                      shots=wallShots.slice(0, 3),
+                      photoCount=wallShots.length,
+                      openPhotos=openPhotos(c.id),
+                      deletes=c.deletes,
+                      recap=openRecap(c.id),
+                      still=screen.prefersReducedMotion
+                    )
+                  for c in chats.filter(x => x.id == e.params.id && !x.group).slice(0, 1) key=c.id:
                     DetailsScreen(
                       name=c.name,
                       photo=c.photo,
-                      group=c.group,
                       online=c.online,
                       email=c.email,
-                      count=c.members,
                       saved=(contacts.filter(p => p.id == c.peer).length > 0),
-                      members=(rosterChat == c.id ? roster : []),
-                      myName=myName,
-                      myPhoto=myPhoto,
                       message=goBack,
                       toggleContact=toggleContact(c.peer, c.name, c.email),
-                      openPerson=openPerson,
                       clear=askClear(c.id),
                       erase=askErase(c.id),
                       leave=goBack,
-                      rename=renameContact(c.peer, c.email)
+                      rename=renameContact(c.peer, c.email),
+                      blocked=c.blocked,
+                      gone=c.gone,
+                      block=askBlock(c.id, c.peer, c.name),
+                      unblock=unblock(c.id, c.peer),
+                      report=askReport(c.id, c.peer, c.name, "")
+                    )
+                elif e.name == "gather":
+                  for c in chats.filter(x => x.id == e.params.id && x.group).slice(0, 1) key=c.id:
+                    GatherScreen(
+                      name=c.name,
+                      photo=c.photo,
+                      count=c.members,
+                      members=(rosterChat == c.id ? roster : []),
+                      contacts=contacts.slice(0, 128),
+                      asking=asking,
+                      arrived=arrived,
+                      nearby=around,
+                      sensor=motion.ready,
+                      felt=feltTap,
+                      note=gatherNote,
+                      code=(match invites.filter(x => x.chat == c.id).at(0) { case some(i) => i.code, case none => "" }),
+                      qr=(match invites.filter(x => x.chat == c.id).at(0) { case some(i) => i.qr, case none => "" }),
+                      codeProblem=(match invites.filter(x => x.chat == c.id).at(0) { case some(i) => i.error, case none => "" }),
+                      copied=copied,
+                      problem=communityProblem,
+                      pick=invitePeer,
+                      loadCode=loadCode(c.id),
+                      copy=copyInvite(c.name),
+                      renew=renewCode(c.id),
+                      add=addPeople(c.id),
+                      leave=goBack
+                    )
+                elif e.name == "photos":
+                  for c in chats.filter(x => x.id == e.params.id && x.group).slice(0, 1) key=c.id:
+                    WallScreen(
+                      name=c.name,
+                      blocks=(match wall.filter(w => w.chat == c.id).at(0) { case some(w) => w.blocks, case none => [] }),
+                      shots=wallShots,
+                      people=(match wall.filter(w => w.chat == c.id).at(0) { case some(w) => w.people, case none => [] }),
+                      at=(coverAt < wallShots.length ? coverAt : 0),
+                      loading=(wall.filter(w => w.chat == c.id).length == 0),
+                      failed=(wall.filter(w => w.chat == c.id && !w.ok).length > 0),
+                      closed=c.ended,
+                      queue=queue.filter(u => u.chat == c.id),
+                      queued=queued,
+                      problem=photoProblem,
+                      width=screen.width,
+                      still=screen.prefersReducedMotion,
+                      open=openShot(c.id),
+                      add=addPhotos(c.id),
+                      save=savePhotos(c.name),
+                      leave=goBack
+                    )
+                elif e.name == "shot":
+                  for c in chats.filter(x => x.id == e.params.id && x.group).slice(0, 1) key=c.id:
+                    for shot in album.filter(s => s.id == e.params.shot).slice(0, 1) key=shot.id:
+                      ViewerScreen(album=album, start=shot.index, width=screen.width, height=screen.height, still=screen.prefersReducedMotion, save=savePhotos(c.name), leave=goBack)
+                elif e.name == "recap":
+                  for c in chats.filter(x => x.id == e.params.id && x.group).slice(0, 1) key=c.id:
+                    RecapScreen(
+                      name=c.name,
+                      photo=c.photo,
+                      members=(rosterChat == c.id ? roster : []),
+                      recap=recaps.filter(r => r.chat == c.id),
+                      shots=wallShots,
+                      deletes=c.deletes,
+                      kept=keptResult,
+                      keeping=pending(keeping),
+                      still=screen.prefersReducedMotion,
+                      card=recapCard,
+                      next=recapNext,
+                      previous=recapBack,
+                      again=recapAgain,
+                      saveAll=savePhotos(c.name),
+                      keep=keepChosen,
+                      leave=goBack,
+                      finish=finishRecap
                     )
                 elif e.name == "connect":
-                  ConnectScreen(phase=linkPhase, myPhoto=myPhoto, found=linkPeer, nearby=around, sensor=motion.ready, felt=feltTap, problem=linkProblem, pick=pickPeer, offer=offerLink, accept=acceptLink, reject=rejectLink, hello=sayHello, leave=goBack)
+                  ConnectScreen(phase=linkPhase, myPhoto=myPhoto, found=linkPeer, nearby=around, sensor=motion.ready, felt=feltTap, problem=linkProblem, circle=linkCircle, codeProblem=codeProblem, pick=pickPeer, offer=offerLink, accept=acceptLink, reject=rejectLink, hello=sayHello, join=joinByCode, leave=goBack)
                 elif e.name == "compose":
                   NewChatScreen(contacts=people, pick=openPerson, add=addTyped, problem=startProblem, busy=pending(opened), leave=goBack)
                 elif e.name == "contact":
@@ -1216,6 +1778,10 @@ component App:
                   StoryScreen(me=myPhoto, picture=storyPicture, caption=storyCaption, words=storyWords, add=startStory, remove=deleteStory, leave=goBack)
       if signedIn && (top(nav).name == "chats" || top(nav).name == "settings"):
         BottomBar(current=nav.tab, menuOpen=menuOpen, goHome=goHome, goProfile=goProfile, openMenu=openMenu)
+
+      if saveUrls != "":
+        view position="absolute" left=16 right=16 bottom="calc(92px + env(safe-area-inset-bottom))":
+          SaveStatus(saving=saving, album=saveAlbum, still=screen.prefersReducedMotion)
 
       // `popover="manual"` keeps Android from drawing this as a bottom sheet. Android places it below the status bar.
       dialog id="chatmenu" popover="manual" class=Soft aria-label="Chat options" closedby="any" close=closeOptions position="absolute" inset=0 margin=0 padding=0 width="100%" height="calc(100% - env(safe-area-inset-top))" max-width="100%" max-height="100%" border="none" background-color="home.veil":
@@ -1238,18 +1804,64 @@ component App:
             column testId="chat-actions-card" position="relative" width=280 box-sizing="border-box" padding="8px 0" border-radius=20 background-color="home.raised" box-shadow="0 10px 30px #00000033" animation="popIn 200ms ease-out":
               for c in chats.filter(x => x.id == actingOn).slice(0, 1) key=c.id:
                 text c.name padding="10px 20px 6px 20px" font-size=13 font-weight=700 color="home.note" white-space="nowrap" overflow="hidden" text-overflow="ellipsis"
-              if actingStep == "menu":
+              if actingStep == "block":
+                text `Block ${actingName}? They can't message you, see your stories or find you nearby. They aren't told.` testId="block-question" padding="2px 20px 8px 20px" font-size=15 line-height=1.4 color="home.ink"
+                row justify-content="flex-end" gap=4 padding="0 12px":
+                  button class=Press press=leaveChatActions testId="cancel-block" appearance="none" height=44 padding="0 14px" border="none" background-color="transparent":
+                    text "Cancel" font-size=15 font-weight=600 color="home.ink"
+                  button class=Press press=confirmBlock testId="confirm-block" appearance="none" height=44 padding="0 14px" border="none" background-color="transparent":
+                    text "Block" font-size=15 font-weight=700 color="text.danger"
+              elif actingStep == "report":
+                text `Why are you reporting ${actingName}?` testId="report-question" padding="2px 20px 4px 20px" font-size=15 line-height=1.4 color="home.ink"
+                for reason in reasons key=reason:
+                  button class=Press press=sendReport(reason) testId=`reason-${reason}` appearance="none" height=48 padding="0 20px" border="none" background-color="transparent" display="flex" align-items="center":
+                    text reason font-size=15 font-weight=600 color="home.ink"
+                if safetyProblem != "":
+                  text safetyProblem testId="report-problem" role="alert" padding="0 20px 6px 20px" font-size=13 color="text.danger"
+              elif actingStep == "reported":
+                text "Report sent. To stop their messages, block them from their contact info." testId="report-sent" padding="2px 20px 8px 20px" font-size=15 line-height=1.4 color="home.ink"
+                row justify-content="flex-end" padding="0 12px":
+                  button class=Press press=leaveChatActions testId="report-close" appearance="none" height=44 padding="0 14px" border="none" background-color="transparent":
+                    text "Done" font-size=15 font-weight=700 color="home.ink"
+              elif actingStep == "member":
+                text actingName padding="0 20px 4px 20px" font-size=15 font-weight=600 color="home.ink"
+                button class=Press press=choosePromote testId="action-promote" appearance="none" height=48 padding="0 20px" border="none" background-color="transparent" display="flex" align-items="center":
+                  text "Make admin" font-size=15 font-weight=600 color="home.ink"
+                button class=Press press=chooseRemove testId="action-remove" appearance="none" height=48 padding="0 20px" border="none" background-color="transparent" display="flex" align-items="center":
+                  text "Remove from community" font-size=15 font-weight=600 color="text.danger"
+              elif actingStep == "remove" || actingStep == "promote":
+                text (actingStep == "remove" ? `Remove ${actingName} from this community?` : `Make ${actingName} the admin? You will stop being admin.`) testId="member-question" padding="2px 20px 8px 20px" font-size=15 line-height=1.4 color="home.ink"
+                row justify-content="flex-end" gap=4 padding="0 12px":
+                  button class=Press press=leaveChatActions testId="cancel-member" appearance="none" height=44 padding="0 14px" border="none" background-color="transparent":
+                    text "Cancel" font-size=15 font-weight=600 color="home.ink"
+                  button class=Press press=confirmMember testId="confirm-member" appearance="none" height=44 padding="0 14px" border="none" background-color="transparent":
+                    text (actingStep == "remove" ? "Remove" : "Make admin") font-size=15 font-weight=700 color="text.danger"
+              elif actingStep == "close":
+                text "Close this community for everyone? Nobody can write in it any more. In 7 days its messages and photos are deleted for good." testId="close-question" padding="2px 20px 8px 20px" font-size=15 line-height=1.4 color="home.ink"
+                row justify-content="flex-end" gap=4 padding="0 12px":
+                  button class=Press press=leaveChatActions testId="cancel-close" appearance="none" height=44 padding="0 14px" border="none" background-color="transparent":
+                    text "Cancel" font-size=15 font-weight=600 color="home.ink"
+                  button class=Press press=confirmClose testId="confirm-close" appearance="none" height=44 padding="0 14px" border="none" background-color="transparent":
+                    text "Close" font-size=15 font-weight=700 color="text.danger"
+              elif actingStep == "menu":
                 button class=Press press=chooseClear testId="action-clear" appearance="none" height=48 padding="0 20px" border="none" background-color="transparent" display="flex" align-items="center":
                   text "Clear chat history" font-size=15 font-weight=600 color="home.ink"
-                button class=Press press=chooseErase testId="action-delete" appearance="none" height=48 padding="0 20px" border="none" background-color="transparent" display="flex" align-items="center":
-                  text "Delete chat" font-size=15 font-weight=600 color="text.danger"
+                if chats.filter(c => c.id == actingOn && c.group && c.admin == myId && !c.ended).length > 0:
+                  button class=Press press=chooseClose testId="action-close" appearance="none" height=48 padding="0 20px" border="none" background-color="transparent" display="flex" align-items="center":
+                    text "Close community" font-size=15 font-weight=600 color="home.ink"
+                if chats.filter(c => c.id == actingOn && c.group).length > 0:
+                  button class=Press press=chooseQuit testId="action-leave" appearance="none" height=48 padding="0 20px" border="none" background-color="transparent" display="flex" align-items="center":
+                    text "Leave community" font-size=15 font-weight=600 color="text.danger"
+                else:
+                  button class=Press press=chooseErase testId="action-delete" appearance="none" height=48 padding="0 20px" border="none" background-color="transparent" display="flex" align-items="center":
+                    text "Delete chat" font-size=15 font-weight=600 color="text.danger"
               else:
-                text (actingStep == "clear" ? "Clear all messages? Only you lose them." : "Delete this chat? It returns if a new message arrives.") padding="2px 20px 8px 20px" font-size=15 line-height=1.4 color="home.ink"
+                text (actingStep == "clear" ? "Clear all messages? Only you lose them." : actingStep == "delete" ? "Delete this chat? It returns if a new message arrives." : chats.filter(c => c.id == actingOn && c.admin == myId).length > 0 ? "Leave this community? The member who has been there longest becomes admin." : "Leave this community? You will stop getting its messages.") testId="forget-question" padding="2px 20px 8px 20px" font-size=15 line-height=1.4 color="home.ink"
                 row justify-content="flex-end" gap=4 padding="0 12px":
                   button class=Press press=leaveChatActions testId="cancel-forget" appearance="none" height=44 padding="0 14px" border="none" background-color="transparent":
                     text "Cancel" font-size=15 font-weight=600 color="home.ink"
                   button class=Press press=confirmForget testId="confirm-forget" appearance="none" height=44 padding="0 14px" border="none" background-color="transparent":
-                    text (actingStep == "clear" ? "Clear" : "Delete") font-size=15 font-weight=700 color="text.danger"
+                    text (actingStep == "clear" ? "Clear" : actingStep == "delete" ? "Delete" : "Leave") font-size=15 font-weight=700 color="text.danger"
 
       dialog id="cache-note" role="alertdialog" aria-label="Clear saved chats?":
         text "They load again from the server. Unsent messages are kept."
@@ -1272,10 +1884,10 @@ component App:
               translate=(menuClosing ? "0px 16px" : "0px 0px")
               scale=(menuClosing ? 0.97 : 1)
               transition="opacity 190ms ease-in, translate 190ms ease-in, scale 190ms ease-in"
-              MenuItem(d="M8.5 16.5a5 5 0 0 1 7 0M5 13a10 10 0 0 1 14 0M2 9.5a15 15 0 0 1 20 0M12 20h.01", title="Connect Nearby", note="Tap your phones together to add someone", key="menu-connect", choose=openConnect)
+              MenuItem(d="M8.5 16.5a5 5 0 0 1 7 0M5 13a10 10 0 0 1 14 0M2 9.5a15 15 0 0 1 20 0M12 20h.01", title="Connect Nearby", note="Tap to add someone or join a community", key="menu-connect", choose=openConnect)
               MenuItem(d="M7.9 20A9 9 0 1 0 4 16.1L2 22z", title="New Chat", note="Send a message to your contact", key="menu-new-chat", choose=startChat)
               MenuItem(d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H19a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H6.5a1 1 0 0 1 0-5H20M9 13a3 3 0 0 1 6 0M10 7.5a2 2 0 1 0 4 0a2 2 0 1 0 -4 0", title="New Contact", note="Save someone by their email", key="menu-new-contact", choose=openContact)
-              MenuItem(d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M5 7a4 4 0 1 0 8 0a4 4 0 1 0 -8 0M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75", title="New Community", note="Start a group chat with your contacts", key="menu-new-community", choose=openCommunity)
+              MenuItem(d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M5 7a4 4 0 1 0 8 0a4 4 0 1 0 -8 0M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75", title="New Community", note="Make one, then tap phones to add people", key="menu-new-community", choose=openCommunity)
           button class=Press press=dismissMenu testId="cancel" appearance="none" position="absolute" left="calc(50% - 88px)" bottom="calc(14px + env(safe-area-inset-bottom))" width=176 height=44 padding=0 border="none" border-radius=22 background-color="home.button" display="flex" align-items="center" justify-content="center":
             text "Cancel" font-size=17 font-weight=500 color="home.buttonInk"
 
