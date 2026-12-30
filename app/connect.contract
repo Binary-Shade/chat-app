@@ -79,8 +79,12 @@ component Radar(photo: string):
 component PhonesKnocking():
   view:
     row aria-hidden="true" position="relative" width=120 height=64 align-items="center" justify-content="center" gap=4 flex-shrink=0:
-      view width=30 height=52 box-sizing="border-box" border-radius=8 border-width=2 border-style="solid" border-color="home.icon" animation="knockLeft 1600ms ease-in-out infinite"
-      view width=30 height=52 box-sizing="border-box" border-radius=8 border-width=2 border-style="solid" border-color="home.icon" animation="knockRight 1600ms ease-in-out infinite"
+      view width=30 height=56 animation="knockLeft 1600ms ease-in-out infinite":
+        image "assets/connect/phone-left.png" alt="" width=30 height=56 object-fit="contain"
+        view position="absolute" left=0 top=0 width=30 height=56 box-sizing="border-box" border-radius=6 border-width=1 border-style="solid" border-color="phone.rim"
+      view width=30 height=56 animation="knockRight 1600ms ease-in-out infinite":
+        image "assets/connect/phone-right.png" alt="" width=30 height=56 object-fit="contain"
+        view position="absolute" left=0 top=0 width=30 height=56 box-sizing="border-box" border-radius=6 border-width=1 border-style="solid" border-color="phone.rim"
       view position="absolute" left=54 top=0 width=12 height=12 border-radius=6 background-color="badge.fill" opacity=0 animation="spark 1600ms ease-out infinite"
 
 component NearbyRow(peer: Peer, pick: action(string), word: string = "Connect"):

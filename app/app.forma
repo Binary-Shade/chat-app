@@ -8,6 +8,8 @@ theme
   text.danger = light-dark(#b91c1c, #fca5a5)  pair=home.page
   chat.mineNote = light-dark(#cfcfcf, #4a4a4a)
 
+  // The graphite phones of Connect need an edge on a dark page.
+  phone.rim = light-dark(#00000000, #c8c8cc)
   // A folder's back and front, in the colours it can be.
   folder.yellowBack = light-dark(#e0a526, #c28d17)
   folder.yellow = light-dark(#ffd262, #edbd45)
