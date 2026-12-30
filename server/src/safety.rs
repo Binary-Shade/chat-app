@@ -218,6 +218,7 @@ async fn delete_account(
          WHERE sender_id=$1 AND notice IS NULL",
         "DELETE FROM message_reactions WHERE user_id=$1",
         "DELETE FROM stories WHERE owner_id=$1",
+        "DELETE FROM memory_members WHERE user_id=$1",
         "DELETE FROM contacts WHERE owner_id=$1 OR user_id=$1",
         "DELETE FROM connect_requests WHERE sender_id=$1 OR receiver_id=$1",
         "DELETE FROM blocks WHERE blocker_id=$1 OR blocked_id=$1",

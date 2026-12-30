@@ -5,6 +5,7 @@ mod connect;
 mod conversations;
 mod keepsakes;
 mod media;
+mod memories;
 mod push;
 mod reactions;
 mod safety;
@@ -94,6 +95,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .merge(conversations::routes())
         .merge(keepsakes::routes())
         .merge(media::routes())
+        .merge(memories::routes())
         .merge(push::routes())
         .merge(reactions::routes())
         .merge(safety::routes())

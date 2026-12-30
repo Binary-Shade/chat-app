@@ -1,7 +1,6 @@
 // The story a community ends with, as a scrapbook: a pile of prints, the days, a board of who came,
 // what you made, whom to keep, and a poster to share. The same book fits a trip, a party or a fest.
 use Press, Icon, Pill from "./ui.contract"
-use Shot from "./wall.contract"
 
 // Someone in the community I could keep as a contact.
 type Person = {
@@ -63,6 +62,8 @@ type Star = {
 type Recap = {
   chat: string,
   ok: bool,
+  // Told from a memory, which keeps no messages.
+  saved: bool,
   days: number,
   members: number,
   messages: number,
@@ -451,7 +452,7 @@ component Count(value: number, from: number, tally: number, key: string, size: n
 
 // The event as a post everyone already knows how to read: its photos turning, what was said as
 // the comments, and real counts.
-component PostCard(name: string, photo: string, range: string, days: number, messages: number, photos: number, likes: number, line: string, quip: string, crew: Person[8], prints: Snap[9], comments: Comment[3], slide: number, tally: number, still: bool):
+component PostCard(saved: bool, name: string, photo: string, range: string, days: number, messages: number, photos: number, likes: number, line: string, quip: string, crew: Person[8], prints: Snap[9], comments: Comment[3], slide: number, tally: number, still: bool):
   derive on = prints.length > 0 ? slide % prints.length : 0
   view:
     column testId="recap-post" width="100%" height="100%" box-sizing="border-box" overflow="hidden":
@@ -480,10 +481,11 @@ component PostCard(name: string, photo: string, range: string, days: number, mes
         for s in prints key=s.id:
           view width=6 height=6 border-radius=3 background-color=(s.slot == on ? "#0095f6" : "scrap.rule")
       row align-items="center" gap=16 padding="4px 14px" flex-shrink=0:
-        row align-items="center" gap=6:
-          svg viewBox="0 0 24 24" width=26 height=26 aria-label="Reactions":
-            path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z" fill="#ff3040"
-          Count(value=likes, from=0, tally=tally, key="count-likes", size=15, ink="scrap.ink")
+        if !saved:
+          row align-items="center" gap=6:
+            svg viewBox="0 0 24 24" width=26 height=26 aria-label="Reactions":
+              path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z" fill="#ff3040"
+            Count(value=likes, from=0, tally=tally, key="count-likes", size=15, ink="scrap.ink")
         row align-items="center" gap=6:
           Icon(d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z", ink="scrap.ink", size=25, line=1.8)
           Count(value=messages, from=6, tally=tally, key="count-messages", size=15, ink="scrap.ink")
@@ -498,7 +500,8 @@ component PostCard(name: string, photo: string, range: string, days: number, mes
             image p.photo alt="" width=24 height=24 margin-left=-8 border-radius=12 box-sizing="border-box" border-width=2 border-style="solid" border-color="scrap.card" object-fit="cover"
         text line testId="recap-line" flex=1 min-width=0 font-size=13 font-weight=700 color="scrap.ink" white-space="nowrap" overflow="hidden" text-overflow="ellipsis"
       text `${quip} ✨` testId="recap-quip" padding="2px 14px 0 14px" font-size=14 color="scrap.ink" flex-shrink=0
-      text (messages == 0 ? "No messages. The photos did the talking." : `View all ${messages} messages`) padding="6px 14px 2px 14px" font-size=13 color="scrap.soft" flex-shrink=0
+      if !saved:
+        text (messages == 0 ? "No messages. The photos did the talking." : `View all ${messages} messages`) padding="6px 14px 2px 14px" font-size=13 color="scrap.soft" flex-shrink=0
       column width="100%" gap=8 padding="4px 14px 0 14px" box-sizing="border-box" flex-shrink=0:
         for c in comments key=c.id:
           row testId=`comment-${c.id}` align-items="center" gap=8 animation=(still ? "none" : c.slot == 0 ? "rise 420ms ease-out 1100ms both" : c.slot == 1 ? "rise 420ms ease-out 1700ms both" : "rise 420ms ease-out 2300ms both"):
@@ -534,8 +537,8 @@ component RecapScreen(
   photo: string,
   // Empty until the server has answered.
   recap: Recap[1],
-  // Every picture, for saving.
-  shots: Shot[500],
+  // Every picture's address, for saving.
+  shots: string[500],
   // The day it is deleted.
   deletes: string,
   kept: Kept[1],
@@ -586,7 +589,7 @@ component RecapScreen(
       keep(chosen.join(","))
     next()
   action saveEvery:
-    saveAll(shots.map(s => s.url).join("\n"))
+    saveAll(shots.join("\n"))
   action remix:
     remixed = remixed + 1
     haptic("selection")
@@ -633,7 +636,7 @@ component RecapScreen(
               CrewCard(name=name, photo=photo, crew=r.crew, total=r.members, ink=ink, still=still)
           else:
             for r in recap key=r.chat:
-              PostCard(name=name, photo=photo, range=r.range, days=r.days, messages=r.messages, photos=r.photos, likes=r.likes, line=r.line, quip=r.quip, crew=r.crew, prints=r.prints, comments=r.comments, slide=slide, tally=(still ? 99 : tally), still=still)
+              PostCard(saved=r.saved, name=name, photo=photo, range=r.range, days=r.days, messages=r.messages, photos=r.photos, likes=r.likes, line=r.line, quip=r.quip, crew=r.crew, prints=r.prints, comments=r.comments, slide=slide, tally=(still ? 99 : tally), still=still)
       elif kind == "keep":
         column position="relative" flex=1 min-height=0 width="100%":
           text "Who do you want to keep?" role="heading" aria-level=2 padding="10px 24px 4px 24px" text-align="center" font-size=26 font-weight=700 line-height=1.2 color="scrap.ink"

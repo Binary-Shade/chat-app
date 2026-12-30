@@ -734,15 +734,16 @@ function arrange(shots: Shot[], days: string[], by: string, blocks: Block[]) {
   }
 }
 
-export async function circlePhotos(chat: string, me: string, offset: number, now: number) {
+export async function circlePhotos(chat: string, me: string, offset: number, now: number, saved: boolean) {
   const failed = { chat, ok: false, count: 0, shots: [] as Shot[], blocks: [] as Block[], people: [] as Giver[] }
   try {
-    const reply = await request(`/conversations/${chat}/photos`)
+    const reply = await request(saved ? `/memories/${chat}` : `/conversations/${chat}/photos`)
     if (reply.status !== 200) return failed
+    const listed: any[] = saved ? reply.data.shots.filter((p: any) => p.media) : reply.data.photos
     const today = dayOf(now, offset)
     const days: string[] = []
     const people: Giver[] = []
-    const shots: Shot[] = reply.data.photos.slice(0, 500).map((p: any, index: number) => {
+    const shots: Shot[] = listed.slice(0, 500).map((p: any, index: number) => {
       const label = dayLabel(dayOf(p.sent_at, offset), today)
       const by = p.sender_id === me ? "You" : p.sender_name
       const face = photo(p.sender_avatar, p.sender_id)
@@ -772,6 +773,7 @@ type Snap = { id: string, url: string, slot: number }
 type Ticket = { key: string, title: string, date: string, count: number, shots: Snap[] }
 type Cell = { key: string, num: string, url: string, count: number, inside: boolean, week: number }
 type Star = { headline: string, line: string, faces: { id: string, photo: string }[], shots: Snap[] }
+type Memory = { id: string, title: string, range: string, colour: number, covers: Snap[], photos: number, deletes: string }
 type Comment = { id: string, name: string, face: string, text: string, likes: number, slot: number }
 type Member = { id: string, name: string, short: string, email: string, photo: string, saved: boolean, slot: number }
 
@@ -779,163 +781,223 @@ type Member = { id: string, name: string, short: string, email: string, photo: s
 const weekdayOf = (day: number) => (day + 3) % 7
 
 // Where the board pins each face, by how many there are, so a few still fill it.
+const lookOf = (id: string) => {
+  let sum = 0
+  for (let i = 0; i < id.length; i++) sum += id.charCodeAt(i)
+  return sum % 4
+}
+
 const boards = [[], [4], [0, 1], [0, 2, 5], [0, 2, 3, 1], [0, 2, 3, 1, 4], [0, 2, 3, 1, 6, 7], [0, 2, 3, 1, 4, 6, 7], [0, 2, 3, 1, 4, 5, 6, 7]]
 
-export async function circleRecap(chat: string, me: string, mine: string, offset: number) {
-  const failed = {
-    chat, ok: false, days: 0, members: 0, messages: 0, photos: 0, people: [] as Member[], range: "", look: 0,
+const noStory = (chat: string) => ({
+  chat, ok: false, saved: false, days: 0, members: 0, messages: 0, photos: 0, people: [] as Member[], range: "", look: 0,
     cards: [] as string[], prints: [] as Snap[], mode: "", tickets: [] as Ticket[], cells: [] as Cell[],
     crew: [] as Member[], star: [] as Star[], quip: "",
     likes: 0, line: "", comments: [] as Comment[]
+})
+
+// `r` is the community in numbers, `album` its photos newest first and `said` its messages. A
+// memory keeps no messages and only some of the pictures, so a photo there may have none.
+function tell(chat: string, r: any, album: any[], said: Saved[], me: string, mine: string, offset: number, saved: boolean) {
+  const people: Member[] = r.people.slice(0, 128).map((p: any, slot: number) => ({
+    id: p.id, name: p.name, short: p.name.split(" ")[0], email: p.email, photo: photo(p.avatar_key, p.id),
+    saved: p.saved, slot
+  }))
+
+  // Oldest first.
+  const all: any[] = album.slice().reverse()
+  const from = dayOf(r.from, offset)
+  const to = Math.max(from, dayOf(r.to, offset))
+  const byDay = new Map<number, any[]>()
+  const givers: { id: string, name: string, photo: string, count: number }[] = []
+  for (const p of all) {
+    const day = dayOf(p.sent_at, offset)
+    const list = byDay.get(day)
+    if (list) list.push(p)
+    else byDay.set(day, [p])
+    const giver = givers.find(g => g.id === p.sender_id)
+    if (giver) giver.count++
+    else givers.push({ id: p.sender_id, name: p.sender_id === me ? "You" : p.sender_name, photo: photo(p.sender_avatar, p.sender_id), count: 1 })
   }
+  givers.sort((x, y) => y.count - x.count)
+
+  // Up to nine pictures spread across the whole event, not just its end.
+  const pictured = all.filter(p => p.media)
+  const step = Math.max(1, pictured.length / 9)
+  const prints: Snap[] = []
+  for (let i = 0; i < pictured.length && prints.length < 9; i += step) {
+    const p = pictured[+Math.floor(i)]
+    prints.push({ id: p.id, url: mediaUrl(p.media.id), slot: prints.length })
+  }
+
+  const withPhotos = Array.from(byDay.keys()).sort((x, y) => x - y)
+  // A calendar holds five weeks. Shorter than four days, or longer than that, is told in tickets.
+  const monday = from - weekdayOf(from)
+  const weeks = Math.ceil((to - monday + 1) / 7)
+  const calendar = to - from >= 3 && weeks <= 5
+  const tickets: Ticket[] = []
+  const cells: Cell[] = []
+  if (calendar) {
+    for (let day = monday; day < monday + weeks * 7; day++) {
+      const list = byDay.get(day) ?? []
+      const shown = list.find(p => p.media)
+      cells.push({
+        key: "d" + day, num: date(day).split(" ")[0], url: shown ? mediaUrl(shown.media.id) : "",
+        count: list.length, inside: day >= from && day <= to, week: Math.floor((day - monday) / 7)
+      })
+    }
+  } else {
+    // The busiest three days, in the order they happened.
+    const chosen = withPhotos.slice().sort((x, y) => (byDay.get(y)?.length ?? 0) - (byDay.get(x)?.length ?? 0)).slice(0, 3).sort((x, y) => x - y)
+    for (const day of chosen) {
+      const list = byDay.get(day) ?? []
+      tickets.push({
+        key: "t" + day, title: to === from ? "THE DAY" : "DAY " + (day - from + 1), date: date(day), count: list.length,
+        shots: list.filter(p => p.media).slice(0, 3).map((p: any, slot: number) => ({ id: p.id, url: mediaUrl(p.media.id), slot }))
+      })
+    }
+  }
+
+  // I was there too, so I lead the board.
+  const there = [{ id: me, name: "You", short: "You", email: "", photo: mine, saved: true, slot: 0 }, ...people].slice(0, 8)
+  const places = boards[+there.length] ?? []
+  const crew: Member[] = there.map((p, i) => ({ ...p, slot: places[+i] ?? 0 }))
+
+  // Whoever added the most has a card of their own, with their pictures. A tie shares it.
+  const best = givers.length ? givers[0].count : 0
+  const winners = givers.filter(g => g.count === best)
+  const star: Star[] = []
+  if (best > 0) {
+    const theirs = winners.slice(0, 2).map(w => pictured.filter(p => p.sender_id === w.id))
+    const shots: Snap[] = []
+    for (let turn = 0; shots.length < 3 && theirs.some(list => turn < list.length); turn++) {
+      for (const list of theirs) {
+        if (turn < list.length && shots.length < 3) {
+          const p = list[+turn]
+          shots.push({ id: p.id, url: mediaUrl(p.media.id), slot: shots.length })
+        }
+      }
+    }
+    const one = winners.length === 1
+    star.push({
+      headline: one ? (winners[0].id === me ? "That was you" : winners[0].name) : winners.length === 2 ? winners[0].name + " & " + winners[1].name : "A shared win",
+      line: !one ? (winners.length === 2 ? "took " + best + " each" : winners.length + " people took " + best + " each")
+        : (winners[0].id === me ? "You took " : "took ") + (all.length === 1 ? "the only photo" : best + " of " + all.length + " photos"),
+      faces: winners.slice(0, 3).map(w => ({ id: w.id, photo: w.photo })), shots
+    })
+  }
+
+  // One line about how it went, from whichever number says the most.
+  const days = to - from + 1
+  const aDay = (n: number) => Math.round(n / days)
+  const quip = all.length === 0 ? (r.messages === 0 ? "Quiet, but you were there" : "All talk, no photos. We'll allow it")
+    : r.messages === 0 ? "Not a word. The photos said it all"
+    : all.length >= days * 24 ? "A photo every hour, at least"
+    : r.members <= 4 && r.messages >= r.members * 10 ? "Small group, big chat"
+    : aDay(r.messages) >= 3 ? "About " + aDay(r.messages) + " messages a day"
+    : all.length > r.messages ? "More photos than words"
+    : "Short and sweet"
+
+  const talk = said.filter(m => !m.notice && !m.deleted)
+  const likes = talk.reduce((n, m) => n + (m.reactions?.length ?? 0), 0)
+  const who = new Map<string, Member>(there.map(p => [p.id, p as Member]))
+  // The lines people reacted to most, then the latest, in the order they were said.
+  const comments: Comment[] = talk.filter(m => m.text)
+    .sort((x, y) => (y.reactions?.length ?? 0) - (x.reactions?.length ?? 0) || y.sequence - x.sequence)
+    .slice(0, 3).sort((x, y) => x.sequence - y.sequence)
+    .map((m, slot) => ({
+      id: m.id, name: who.get(m.sender_id)?.short ?? m.sender_name, face: who.get(m.sender_id)?.photo ?? photo(null, m.sender_id),
+      text: m.text, likes: m.reactions?.length ?? 0, slot
+    }))
+  const names = there.map(p => p.short)
+  const line = r.members <= 1 ? "You were there"
+    : r.members <= 3 ? names.slice(0, -1).join(", ") + " and " + names[+(names.length - 1)] + " were there"
+    : names.slice(0, 2).join(", ") + " and " + (r.members - 2) + " others were there"
+
+  const cards = ["cover"]
+  if (all.length > 0) cards.push("days")
+  if (people.length > 0) cards.push("crew")
+  if (star.length > 0) cards.push("star")
+  cards.push("post")
+  if (people.some(p => !p.saved)) cards.push("keep")
+  cards.push("poster")
+
+  return {
+    // Days on the calendar, so the count agrees with the dates beside it.
+    chat, ok: true, saved, days, members: r.members, messages: r.messages, photos: r.photos, people,
+    range: from === to ? date(from) : date(from) + " – " + date(to), look: lookOf(chat),
+    cards, prints, mode: calendar ? "calendar" : "tickets", tickets, cells,
+    crew, star, quip, likes, line, comments
+  }
+}
+
+export async function circleRecap(chat: string, me: string, mine: string, offset: number) {
   try {
     const reply = await request(`/conversations/${chat}/recap`)
     const album = await request(`/conversations/${chat}/photos`)
-    if (reply.status !== 200 || album.status !== 200) return failed
-    const r = reply.data
-    const people: Member[] = r.people.slice(0, 128).map((p: any, slot: number) => ({
-      id: p.id, name: p.name, short: p.name.split(" ")[0], email: p.email, photo: photo(p.avatar_key, p.id),
-      saved: p.saved, slot
-    }))
-
-    // Oldest first.
-    const all: any[] = album.data.photos.slice().reverse()
-    const from = dayOf(r.from, offset)
-    const to = Math.max(from, dayOf(r.to, offset))
-    const byDay = new Map<number, any[]>()
-    const givers: { id: string, name: string, photo: string, count: number }[] = []
-    for (const p of all) {
-      const day = dayOf(p.sent_at, offset)
-      const list = byDay.get(day)
-      if (list) list.push(p)
-      else byDay.set(day, [p])
-      const giver = givers.find(g => g.id === p.sender_id)
-      if (giver) giver.count++
-      else givers.push({ id: p.sender_id, name: p.sender_id === me ? "You" : p.sender_name, photo: photo(p.sender_avatar, p.sender_id), count: 1 })
-    }
-    givers.sort((x, y) => y.count - x.count)
-
-    // Up to nine pictures spread across the whole event, not just its end.
-    const step = Math.max(1, all.length / 9)
-    const prints: Snap[] = []
-    for (let i = 0; i < all.length && prints.length < 9; i += step) {
-      const p = all[+Math.floor(i)]
-      prints.push({ id: p.id, url: mediaUrl(p.media.id), slot: prints.length })
-    }
-
-    const withPhotos = Array.from(byDay.keys()).sort((x, y) => x - y)
-    // A calendar holds five weeks. Shorter than four days, or longer than that, is told in tickets.
-    const monday = from - weekdayOf(from)
-    const weeks = Math.ceil((to - monday + 1) / 7)
-    const calendar = to - from >= 3 && weeks <= 5
-    const tickets: Ticket[] = []
-    const cells: Cell[] = []
-    if (calendar) {
-      for (let day = monday; day < monday + weeks * 7; day++) {
-        const list = byDay.get(day) ?? []
-        cells.push({
-          key: "d" + day, num: date(day).split(" ")[0], url: list.length ? mediaUrl(list[0].media.id) : "",
-          count: list.length, inside: day >= from && day <= to, week: Math.floor((day - monday) / 7)
-        })
-      }
-    } else {
-      // The busiest three days, in the order they happened.
-      const chosen = withPhotos.slice().sort((x, y) => (byDay.get(y)?.length ?? 0) - (byDay.get(x)?.length ?? 0)).slice(0, 3).sort((x, y) => x - y)
-      for (const day of chosen) {
-        const list = byDay.get(day) ?? []
-        tickets.push({
-          key: "t" + day, title: to === from ? "THE DAY" : "DAY " + (day - from + 1), date: date(day), count: list.length,
-          shots: list.slice(0, 3).map((p: any, slot: number) => ({ id: p.id, url: mediaUrl(p.media.id), slot }))
-        })
-      }
-    }
-
-    // I was there too, so I lead the board.
-    const there = [{ id: me, name: "You", short: "You", email: "", photo: mine, saved: true, slot: 0 }, ...people].slice(0, 8)
-    const places = boards[+there.length] ?? []
-    const crew: Member[] = there.map((p, i) => ({ ...p, slot: places[+i] ?? 0 }))
-
-    // Whoever added the most has a card of their own, with their pictures. A tie shares it.
-    const best = givers.length ? givers[0].count : 0
-    const winners = givers.filter(g => g.count === best)
-    const star: Star[] = []
-    if (best > 0) {
-      const theirs = winners.slice(0, 2).map(w => all.filter(p => p.sender_id === w.id))
-      const shots: Snap[] = []
-      for (let turn = 0; shots.length < 3 && theirs.some(list => turn < list.length); turn++) {
-        for (const list of theirs) {
-          if (turn < list.length && shots.length < 3) {
-            const p = list[+turn]
-            shots.push({ id: p.id, url: mediaUrl(p.media.id), slot: shots.length })
-          }
-        }
-      }
-      const one = winners.length === 1
-      star.push({
-        headline: one ? (winners[0].id === me ? "That was you" : winners[0].name) : winners.length === 2 ? winners[0].name + " & " + winners[1].name : "A shared win",
-        line: !one ? (winners.length === 2 ? "took " + best + " each" : winners.length + " people took " + best + " each")
-          : (winners[0].id === me ? "You took " : "took ") + (all.length === 1 ? "the only photo" : best + " of " + all.length + " photos"),
-        faces: winners.slice(0, 3).map(w => ({ id: w.id, photo: w.photo })), shots
-      })
-    }
-
-    // One line about how it went, from whichever number says the most.
-    const days = to - from + 1
-    const aDay = (n: number) => Math.round(n / days)
-    const quip = all.length === 0 ? (r.messages === 0 ? "Quiet, but you were there" : "All talk, no photos. We'll allow it")
-      : r.messages === 0 ? "Not a word. The photos said it all"
-      : all.length >= days * 24 ? "A photo every hour, at least"
-      : r.members <= 4 && r.messages >= r.members * 10 ? "Small group, big chat"
-      : aDay(r.messages) >= 3 ? "About " + aDay(r.messages) + " messages a day"
-      : all.length > r.messages ? "More photos than words"
-      : "Short and sweet"
-
+    if (reply.status !== 200 || album.status !== 200) return noStory(chat)
     // What was said, up to the last five hundred messages.
     const said: Saved[] = []
     let before = ""
     for (let page = 0; page < 5; page++) {
       const got = await request(`/conversations/${chat}/messages?limit=100${before}`)
-      if (got.status !== 200) return failed
+      if (got.status !== 200) return noStory(chat)
       said.splice(0, 0, ...got.data.messages)
       if (got.data.next_cursor == null) break
       before = `&before=${got.data.next_cursor}`
     }
-    const talk = said.filter(m => !m.notice && !m.deleted)
-    const likes = talk.reduce((n, m) => n + (m.reactions?.length ?? 0), 0)
-    const who = new Map<string, Member>(there.map(p => [p.id, p as Member]))
-    // The lines people reacted to most, then the latest, in the order they were said.
-    const comments: Comment[] = talk.filter(m => m.text)
-      .sort((x, y) => (y.reactions?.length ?? 0) - (x.reactions?.length ?? 0) || y.sequence - x.sequence)
-      .slice(0, 3).sort((x, y) => x.sequence - y.sequence)
-      .map((m, slot) => ({
-        id: m.id, name: who.get(m.sender_id)?.short ?? m.sender_name, face: who.get(m.sender_id)?.photo ?? photo(null, m.sender_id),
-        text: m.text, likes: m.reactions?.length ?? 0, slot
-      }))
-    const names = there.map(p => p.short)
-    const line = r.members <= 1 ? "You were there"
-      : r.members <= 3 ? names.slice(0, -1).join(", ") + " and " + names[+(names.length - 1)] + " were there"
-      : names.slice(0, 2).join(", ") + " and " + (r.members - 2) + " others were there"
+    return tell(chat, reply.data, album.data.photos, said, me, mine, offset, false)
+  } catch {
+    return noStory(chat)
+  }
+}
 
-    const cards = ["cover"]
-    if (all.length > 0) cards.push("days")
-    if (people.length > 0) cards.push("crew")
-    if (star.length > 0) cards.push("star")
-    cards.push("post")
-    if (people.some(p => !p.saved)) cards.push("keep")
-    cards.push("poster")
-
-    let sum = 0
-    for (let i = 0; i < chat.length; i++) sum += chat.charCodeAt(i)
+// A folder of the profile: one ended community.
+export async function memoryShelf(offset: number) {
+  try {
+    const reply = await request("/memories")
+    if (reply.status !== 200) return { ok: false, items: [] as Memory[] }
     return {
-      // Days on the calendar, so the count agrees with the dates beside it.
-      chat, ok: true, days, members: r.members, messages: r.messages, photos: r.photos, people,
-      range: from === to ? date(from) : date(from) + " – " + date(to), look: sum % 4,
-      cards, prints, mode: calendar ? "calendar" : "tickets", tickets, cells,
-      crew, star, quip, likes, line, comments
+      ok: true,
+      items: reply.data.memories.slice(0, 200).map((m: any): Memory => {
+        const from = dayOf(m.from, offset)
+        const to = Math.max(from, dayOf(m.to, offset))
+        return {
+          id: m.id, title: m.title, range: from === to ? date(from) : date(from) + " – " + date(to),
+          colour: m.colour, photos: m.photos,
+          // Two pictures show over the lip of the folder.
+          covers: m.cover.slice(0, 2).map((id: string, slot: number) => ({ id, url: mediaUrl(id), slot })),
+          deletes: m.open ? date(dayOf(m.to + KEPT_DAYS * DAY, offset)) : ""
+        }
+      })
     }
   } catch {
-    return failed
+    return { ok: false, items: [] as Memory[] }
   }
+}
+
+export async function memoryRecap(id: string, me: string, mine: string, offset: number) {
+  try {
+    const reply = await request(`/memories/${id}`)
+    if (reply.status !== 200) return noStory(id)
+    const m = reply.data
+    return tell(id, { ...m, photos: m.shots.length }, m.shots, [], me, mine, offset, true)
+  } catch {
+    return noStory(id)
+  }
+}
+
+// An empty name goes back to the community's own.
+export async function renameMemory(id: string, name: string) {
+  return done(`/memories/${id}`, "PATCH", { name })
+}
+
+export async function colourMemory(id: string, colour: number) {
+  return done(`/memories/${id}`, "PATCH", { colour })
+}
+
+export async function removeMemory(id: string) {
+  return done(`/memories/${id}`, "DELETE")
 }
 
 export async function closeCircle(chat: string) {
@@ -943,10 +1005,10 @@ export async function closeCircle(chat: string) {
 }
 
 // Saves the chosen members as contacts. `chosen` is their IDs, comma-separated.
-export async function keepPeople(chat: string, chosen: string) {
+export async function keepPeople(chat: string, chosen: string, saved: boolean) {
   const ids = chosen.split(",").filter(Boolean)
   try {
-    const reply = await request(`/conversations/${chat}/recap`)
+    const reply = await request(saved ? `/memories/${chat}` : `/conversations/${chat}/recap`)
     if (reply.status !== 200) return { ok: false, count: 0, error: unreachable }
     let count = 0
     for (const p of reply.data.people) {

@@ -1,0 +1,196 @@
+// The memories shelf: each ended community is a folder, handled like one in a file explorer.
+use Press, Icon from "./ui.contract"
+use popIn from "./home.contract"
+use Snap from "./recap.contract"
+use Shot from "./wall.contract"
+
+type Memory = {
+  id: string,
+  title: string,
+  // The days it ran.
+  range: string,
+  // Which of eight colours its folder is.
+  colour: number,
+  covers: Snap[2],
+  photos: number,
+  // The day the chat itself is deleted, empty once it has been.
+  deletes: string,
+}
+
+type Shelf = {
+  ok: bool,
+  items: Memory[200],
+}
+
+type Gone = {
+  ok: bool,
+  error: string,
+}
+
+// A folder as a file explorer draws one, with its first pictures showing over the lip.
+component FolderIcon(colour: number, covers: Snap[2]):
+  derive back = colour == 0 ? "folder.yellowBack" : colour == 1 ? "folder.redBack" : colour == 2 ? "folder.blueBack" : colour == 3 ? "folder.greenBack" : colour == 4 ? "folder.purpleBack" : colour == 5 ? "folder.pinkBack" : colour == 6 ? "folder.tealBack" : "folder.greyBack"
+  derive front = colour == 0 ? "folder.yellow" : colour == 1 ? "folder.red" : colour == 2 ? "folder.blue" : colour == 3 ? "folder.green" : colour == 4 ? "folder.purple" : colour == 5 ? "folder.pink" : colour == 6 ? "folder.teal" : "folder.grey"
+  view:
+    view position="relative" width=88 height=72 pointer-events="none":
+      svg viewBox="0 0 88 72" width=88 height=72 aria-hidden="true" position="absolute" left=0 top=0:
+        path d="M2 10a6 6 0 0 1 6-6h23a5 5 0 0 1 3.8 1.8L40 12h40a6 6 0 0 1 6 6v46a6 6 0 0 1-6 6H8a6 6 0 0 1-6-6z" fill=back
+      for s in covers.filter(x => x.slot == 1) key=s.id:
+        view position="absolute" left=42 top=17 width=34 height=34 rotate=9 padding=2 box-sizing="border-box" background-color="folder.sheet":
+          image s.url alt="" width=30 height=30 object-fit="cover"
+      for s in covers.filter(x => x.slot == 0) key=s.id:
+        view position="absolute" left=14 top=15 width=36 height=36 rotate=-6 padding=2 box-sizing="border-box" background-color="folder.sheet":
+          image s.url alt="" width=32 height=32 object-fit="cover"
+      svg viewBox="0 0 88 72" width=88 height=72 aria-hidden="true" position="absolute" left=0 top=0:
+        path d="M2 34a6 6 0 0 1 6-6h72a6 6 0 0 1 6 6v30a6 6 0 0 1-6 6H8a6 6 0 0 1-6-6z" fill=front
+
+component FolderTile(item: Memory, tap: action(string), hold: action(string)):
+  view:
+    button class=Press press=tap(item.id) contextmenu=hold(item.id) testId=`folder-${item.id}` aria-label=`${item.title} folder, ${item.photos} ${item.photos == 1 ? "photo" : "photos"}` appearance="none" width=104 min-height=128 padding="8px 2px" border="none" border-radius=12 background-color="transparent" display="flex" flex-direction="column" align-items="center" gap=4:
+      FolderIcon(colour=item.colour, covers=item.covers)
+      text item.title testId=`folder-name-${item.id}` width=100 text-align="center" font-size=13 font-weight=600 line-height=1.3 color="home.ink" white-space="nowrap" overflow="hidden" text-overflow="ellipsis"
+      text item.range font-size=11 color="home.time"
+
+component ShelfScreen(shelf: Shelf[1], problem: string, open: action(string), hold: action(string), again: action(), leave: action()):
+  derive count = match shelf.at(0) { case some(s) => s.items.length, case none => 0 }
+  view:
+    column width="100%" height="100%" box-sizing="border-box":
+      header display="flex" align-items="center" gap=4 padding="8px 18px 4px 6px" flex-shrink=0:
+        button id="back" class=Press press=leave testId="back" aria-label="Back" appearance="none" width=48 height=48 padding=0 border="none" background-color="transparent" display="flex" align-items="center" justify-content="center":
+          image "symbol:back" aria-hidden="true" font-size=24 color="home.icon"
+        text "Memories shelf" testId="title" role="heading" aria-level=2 flex=1 min-width=0 font-size=21 font-weight=600 color="home.ink"
+      // The path bar of an explorer.
+      row align-items="center" gap=8 margin="0 16px" padding="0 12px" height=36 border-radius=10 background-color="home.field" flex-shrink=0:
+        Icon(d="M3 6a2 2 0 0 1 2-2h4.5l2 2.5H19a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z", ink="home.note", size=16, line=1.8)
+        text "Profile  ›  Memories shelf" flex=1 min-width=0 font-size=12.5 color="home.note"
+        text (count == 1 ? "1 folder" : `${count} folders`) testId="shelf-count" font-size=12.5 color="home.time"
+      if problem != "":
+        text problem role="alert" padding="8px 18px 0 18px" font-size=13 color="text.danger"
+      scroll flex=1 min-height=0 width="100%":
+        column width="100%" box-sizing="border-box" padding="10px 16px calc(24px + env(safe-area-inset-bottom)) 16px":
+          if shelf.length == 0:
+            text "Opening your shelf…" testId="shelf-busy" role="status" margin-top=40 text-align="center" font-size=14 color="home.note"
+          for s in shelf key=s.ok:
+            column width="100%":
+              if !s.ok:
+                column width="100%" align-items="center" gap=12 padding-top=40:
+                  text "Couldn't open your shelf." testId="shelf-failed" role="alert" font-size=15 color="home.ink"
+                  button class=Press press=again testId="shelf-again" appearance="none" height=48 padding="0 22px" border="none" border-radius=24 background-color="home.button" display="flex" align-items="center" justify-content="center":
+                    text "Try again" font-size=15 font-weight=600 color="home.buttonInk"
+              elif s.items.length == 0:
+                column testId="shelf-empty" width="100%" align-items="center" gap=8 padding-top=72:
+                  FolderIcon(colour=7, covers=[])
+                  text "This folder is empty" margin-top=8 font-size=16 font-weight=600 color="home.ink"
+                  text "Trips and parties appear here when a community ends." max-width=260 text-align="center" font-size=13 line-height=1.45 color="home.note"
+              else:
+                row flex-wrap="wrap" width="100%" gap=8:
+                  for m in s.items key=m.id:
+                    FolderTile(item=m, tap=open, hold=hold)
+
+// Inside a folder: the pictures and nothing else, with the recap a tap away.
+component FolderScreen(
+  item: Memory,
+  album: Shot[500],
+  loaded: bool,
+  failed: bool,
+  // The recap has been read and can be played.
+  ready: bool,
+  problem: string,
+  recap: action(),
+  view: action(string),
+  more: action(),
+  again: action(),
+  leave: action()
+):
+  view:
+    column width="100%" height="100%" box-sizing="border-box":
+      header display="flex" align-items="center" gap=4 padding="8px 12px 4px 6px" flex-shrink=0:
+        button id="back" class=Press press=leave testId="back" aria-label="Back" appearance="none" width=48 height=48 padding=0 border="none" background-color="transparent" display="flex" align-items="center" justify-content="center" flex-shrink=0:
+          image "symbol:back" aria-hidden="true" font-size=24 color="home.icon"
+        text item.title testId="title" role="heading" aria-level=2 flex=1 min-width=0 font-size=19 font-weight=600 color="home.ink" white-space="nowrap" overflow="hidden" text-overflow="ellipsis"
+        button class=Press press=more testId="folder-more" aria-label="Folder options" appearance="none" width=44 height=48 padding=0 border="none" background-color="transparent" display="flex" align-items="center" justify-content="center" flex-shrink=0:
+          Icon(d="M11 5a1 1 0 1 0 2 0a1 1 0 1 0 -2 0M11 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0M11 19a1 1 0 1 0 2 0a1 1 0 1 0 -2 0", ink="home.icon", size=22, line=2)
+        button class=Press press=recap disabled=!ready testId="memory-recap" aria-label="Play the recap" appearance="none" height=44 padding="0 16px" border="none" border-radius=22 background-color="home.button" display="flex" flex-direction="row" align-items="center" gap=6 flex-shrink=0 opacity=(ready ? 1 : 0.4):
+          Icon(d="M7 5l12 7-12 7z", ink="home.buttonInk", size=14, line=2)
+          text "Recap" font-size=14 font-weight=600 color="home.buttonInk"
+      row align-items="center" gap=8 margin="0 16px" padding="0 12px" height=36 border-radius=10 background-color="home.field" flex-shrink=0:
+        text `Memories shelf  ›  ${item.title}` flex=1 min-width=0 font-size=12.5 color="home.note" white-space="nowrap" overflow="hidden" text-overflow="ellipsis"
+        text (item.photos == 1 ? "1 item" : `${item.photos} items`) testId="folder-count" font-size=12.5 color="home.time"
+      if problem != "":
+        text problem role="alert" padding="8px 18px 0 18px" font-size=13 color="text.danger"
+      scroll flex=1 min-height=0 width="100%":
+        column width="100%" box-sizing="border-box" padding="12px 16px calc(24px + env(safe-area-inset-bottom)) 16px" gap=10 align-items="center":
+          if item.deletes != "":
+            text `The chat is deleted on ${item.deletes}. This folder stays.` testId="memory-deletes" font-size=12.5 color="home.time"
+          if failed:
+            text "Couldn't open this folder." testId="memory-failed" role="alert" margin-top=40 font-size=15 color="home.ink"
+            button class=Press press=again testId="memory-again" appearance="none" height=48 padding="0 22px" border="none" border-radius=24 background-color="home.button" display="flex" align-items="center" justify-content="center":
+              text "Try again" font-size=15 font-weight=600 color="home.buttonInk"
+          elif !loaded:
+            text "Opening the folder…" testId="memory-busy" role="status" margin-top=40 font-size=14 color="home.note"
+          elif album.length == 0:
+            text "No photos in this folder." testId="memory-no-photos" margin-top=40 font-size=14 color="home.note"
+          else:
+            row testId="memory-grid" flex-wrap="wrap" gap=5 width=328:
+              for s in album key=s.id:
+                button class=Press press=view(s.id) testId=`kept-photo-${s.id}` aria-label=`Photo from ${s.by}, ${s.when}` appearance="none" width=106 height=106 padding=0 border="none" border-radius=8 overflow="hidden" background-color="home.field":
+                  image s.url alt="" width=106 height=106 object-fit="cover"
+
+// One row of a folder's menu.
+component Choice(label: string, key: string, ink: string, choose: action()):
+  view:
+    button class=Press press=choose testId=key appearance="none" width="100%" height=52 padding="0 20px" border="none" background-color="transparent" display="flex" align-items="center":
+      text label font-size=16 font-weight=500 color=ink
+
+component Swatch(colour: number, on: bool, choose: action(number)):
+  view:
+    button class=Press press=choose(colour) testId=`colour-${colour}` aria-label=(colour == 0 ? "Yellow" : colour == 1 ? "Red" : colour == 2 ? "Blue" : colour == 3 ? "Green" : colour == 4 ? "Purple" : colour == 5 ? "Pink" : colour == 6 ? "Teal" : "Grey") aria-pressed=on appearance="none" width=60 height=60 padding=0 border-width=2 border-style="solid" border-color=(on ? "home.ink" : "home.raised") border-radius=14 background-color="transparent" display="flex" align-items="center" justify-content="center":
+      view scale=0.56:
+        FolderIcon(colour=colour, covers=[])
+
+component FolderDialog(
+  item: Memory,
+  step: string,
+  name: string,
+  // Opened from inside the folder, so there is nothing to open.
+  inside: bool,
+  open: action(),
+  rename: action(),
+  edit: action(string),
+  save: action(),
+  colours: action(),
+  choose: action(number),
+  ask: action(),
+  remove: action(),
+  cancel: action()
+):
+  view:
+    column testId="folder-card" position="relative" width=288 box-sizing="border-box" padding="8px 0" border-radius=20 background-color="home.raised" box-shadow="0 10px 30px #00000033" animation="popIn 200ms ease-out":
+      text item.title padding="10px 20px 6px 20px" font-size=13 font-weight=700 color="home.note" white-space="nowrap" overflow="hidden" text-overflow="ellipsis"
+      if step == "menu":
+        column width="100%":
+          if !inside:
+            Choice(label="Open", key="folder-open", ink="home.ink", choose=open)
+          Choice(label="Rename", key="folder-rename", ink="home.ink", choose=rename)
+          Choice(label="Folder colour", key="folder-colour", ink="home.ink", choose=colours)
+          Choice(label="Remove from shelf", key="folder-remove", ink="text.danger", choose=ask)
+      elif step == "rename":
+        column width="100%" box-sizing="border-box" gap=12 padding="4px 16px 8px 16px":
+          input value=name input=edit maxlength=40 placeholder="Folder name" aria-label="Folder name" testId="folder-field" height=48 box-sizing="border-box" padding="0 16px" border="none" border-radius=14 background-color="home.field" font-family="family.ui" font-size=16 color="home.ink"
+          row justify-content="flex-end" gap=8:
+            button class=Press press=cancel testId="folder-cancel" appearance="none" height=44 padding="0 14px" border="none" background-color="transparent":
+              text "Cancel" font-size=15 font-weight=600 color="home.ink"
+            button class=Press press=save testId="folder-save" appearance="none" height=44 padding="0 18px" border="none" border-radius=22 background-color="home.button":
+              text "Save" font-size=15 font-weight=700 color="home.buttonInk"
+      elif step == "colour":
+        row flex-wrap="wrap" justify-content="center" gap=6 padding="4px 12px 10px 12px":
+          for c in [0, 1, 2, 3, 4, 5, 6, 7] key=c:
+            Swatch(colour=c, on=(c == item.colour), choose=choose)
+      else:
+        column width="100%":
+          text "Remove this folder from your shelf? This can't be undone." testId="folder-question" padding="2px 20px 8px 20px" font-size=15 line-height=1.4 color="home.ink"
+          row justify-content="flex-end" gap=4 padding="0 12px":
+            button class=Press press=cancel testId="folder-cancel" appearance="none" height=44 padding="0 14px" border="none" background-color="transparent":
+              text "Cancel" font-size=15 font-weight=600 color="home.ink"
+            button class=Press press=remove testId="folder-confirm-remove" appearance="none" height=44 padding="0 14px" border="none" background-color="transparent":
+              text "Remove" font-size=15 font-weight=700 color="text.danger"

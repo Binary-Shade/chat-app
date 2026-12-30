@@ -14,6 +14,7 @@ use bumps, Bump from "local/bump"
 use saves, Saving from "local/gallery"
 use WallScreen, ViewerScreen, SaveStatus, Wall, Shot, Upload from "./wall.contract"
 use RecapScreen, Recap, Kept from "./recap.contract"
+use ShelfScreen, FolderScreen, FolderDialog, Memory, Shelf, Gone from "./memories.contract"
 use PushSubscription, subscribePush from "@exact/notifications"
 
 font "Plus Jakarta Sans" = "assets/fonts/PlusJakartaSans.ttf"
@@ -26,6 +27,10 @@ routes nav:
     photos "/chat/:id/photos"
     shot "/chat/:id/photos/:shot"
     recap "/chat/:id/recap"
+    shelf "/settings/memories"
+    memory "/memories/:id"
+    replay "/memories/:id/recap"
+    keptShot "/memories/:id/photos/:shot"
     compose "/new"
     contact "/contacts/new"
     community "/communities/new"
@@ -461,7 +466,7 @@ component App:
     after(1, loadWall)
   action loadWall:
     wallAsked = wallKey
-    send walled = circlePhotos(openId, myId, time.utcOffset, time.epochAtZero + performanceNow())
+    send walled = circlePhotos(openId, myId, time.utcOffset, time.epochAtZero + performanceNow(), false)
   action wallLoaded:
     match walled:
       some(w):
@@ -535,7 +540,8 @@ component App:
   action clearSave:
     saveUrls = ""
 
-  // The story of a community that has ended.
+  // The story of a community that has ended, told from the community or from its memory.
+  derive telling = top(nav).name == "recap" || top(nav).name == "replay"
   state recaps: Recap[1] = []
   state keptResult: Kept[1] = []
   // Communities whose story has opened by itself, which it does once.
@@ -549,7 +555,7 @@ component App:
   state pressing = false
   state held = false
   state waited = 0
-  task recapTurning when top(nav).name == "recap" && !pressing && (recapKind == "cover" || recapKind == "days" || recapKind == "crew" || recapKind == "star" || recapKind == "post") key=`${recapCard}:${waited}`:
+  task recapTurning when telling && !pressing && (recapKind == "cover" || recapKind == "days" || recapKind == "crew" || recapKind == "star" || recapKind == "post") key=`${recapCard}:${waited}`:
     after(250, recapWait)
   action recapWait:
     if waited < 27:
@@ -572,20 +578,20 @@ component App:
     pressing = false
     held = false
   // The camera's flash is felt as well as seen.
-  task recapFlash when top(nav).name == "recap" && recapKind == "star" key=recapCard:
+  task recapFlash when telling && recapKind == "star" key=recapCard:
     after(750, flashBuzz)
   action flashBuzz:
     haptic("impact-medium")
   // The post's counts run up, and its photos turn.
   state tally = 0
-  task recapCounting when top(nav).name == "recap" && recapKind == "post" && tally < 30 key=tally:
+  task recapCounting when telling && recapKind == "post" && tally < 30 key=tally:
     after(tally == 0 ? 350 : 55, countUp)
   action countUp:
     if tally == 0:
       haptic("impact-light")
     tally = tally + 1
   state slide = 0
-  task recapSliding when top(nav).name == "recap" && !pressing && recapKind == "post" key=slide:
+  task recapSliding when telling && !pressing && recapKind == "post" key=slide:
     after(1500, nextSlide)
   action nextSlide:
     slide = slide + 1
@@ -627,7 +633,10 @@ component App:
     nav = push(nav, path("recap", chat))
     send recapped = circleRecap(chat, myId, myPhoto, time.utcOffset)
   action recapAgain:
-    send recapped = circleRecap(openId, myId, myPhoto, time.utcOffset)
+    if top(nav).name == "recap":
+      send recapped = circleRecap(openId, myId, myPhoto, time.utcOffset)
+    else:
+      send recapped = memoryRecap(top(nav).params.id, myId, myPhoto, time.utcOffset)
   action recapLoaded:
     match recapped:
       some(r):
@@ -635,7 +644,7 @@ component App:
       none:
         recaps = []
   action keepChosen(chosen: string):
-    send keeping = keepPeople(openId, chosen)
+    send keeping = keepPeople(top(nav).params.id, chosen, top(nav).name != "recap")
   action keptPeople:
     match keeping:
       some(k):
@@ -645,6 +654,116 @@ component App:
         keptResult = [Kept(ok=false, count=0, error="Could not save your contacts.")]
   action finishRecap:
     nav = back(nav)
+
+  // The memories shelf: a folder for each ended community, kept like files.
+  state shelf: Shelf[1] = []
+  state shelfAsked = false
+  mutation shelved as shape Shelf then shelfLoaded
+  derive folders = match shelf.at(0) { case some(s) => s.items, case none => [] }
+  task shelfNeeded when signedIn && (top(nav).name == "shelf" || top(nav).name == "memory") && !shelfAsked:
+    after(1, loadShelf)
+  action loadShelf:
+    shelfAsked = true
+    send shelved = memoryShelf(time.utcOffset)
+  action shelfLoaded:
+    match shelved:
+      some(s):
+        // A failed read leaves the folders already shown.
+        if s.ok || shelf.filter(x => x.ok).length == 0:
+          shelf = [s]
+      none:
+        shelf = [Shelf(ok=false, items=[])]
+  action openShelf:
+    shelfAsked = false
+    nav = push(nav, path("shelf"))
+
+  // Inside a folder: its pictures, and its recap to play.
+  state folderPhotos: Wall[1] = []
+  mutation recalled as shape Wall then recalledLoaded
+  derive folderShots = match folderPhotos.at(0) { case some(w) => w.shots, case none => [] }
+  derive folderUrls = folderShots.map(s => s.url)
+  action openFolder(id: string):
+    recaps = []
+    keptResult = []
+    folderPhotos = []
+    nav = push(nav, path("memory", id))
+    send recapped = memoryRecap(id, myId, myPhoto, time.utcOffset)
+    send recalled = circlePhotos(id, myId, time.utcOffset, time.epochAtZero + performanceNow(), true)
+  action recalledLoaded:
+    match recalled:
+      some(w):
+        folderPhotos = [w]
+      none:
+        folderPhotos = []
+  action folderAgain:
+    recaps = []
+    folderPhotos = []
+    send recapped = memoryRecap(top(nav).params.id, myId, myPhoto, time.utcOffset)
+    send recalled = circlePhotos(top(nav).params.id, myId, time.utcOffset, time.epochAtZero + performanceNow(), true)
+  action viewKept(shot: string):
+    album = folderShots
+    nav = push(nav, path("keptShot", top(nav).params.id, shot))
+  action replayMemory:
+    recapCard = 0
+    tally = 0
+    waited = 0
+    slide = 0
+    pressing = false
+    held = false
+    keptResult = []
+    nav = push(nav, path("replay", top(nav).params.id))
+
+  // Holding a folder, as with a file: open, rename, colour or remove it.
+  state actingFolder = ""
+  // "menu", "rename", "colour" or "remove".
+  state folderStep = ""
+  state folderName = ""
+  mutation foldered as shape Gone then folderChanged
+  action holdFolder(id: string):
+    actingFolder = id
+    folderStep = "menu"
+    showModal("folder-actions")
+  action leaveFolderActions:
+    close("folder-actions")
+    folderStep = ""
+  action folderActionsClosed:
+    folderStep = ""
+  action openActing:
+    close("folder-actions")
+    folderStep = ""
+    openFolder(actingFolder)
+  action askRename:
+    folderName = folders.filter(m => m.id == actingFolder).map(m => m.title).join("")
+    folderStep = "rename"
+  action editFolderName(v: string):
+    folderName = v
+  action askColour:
+    folderStep = "colour"
+  action askRemove:
+    folderStep = "remove"
+  action saveFolderName:
+    send foldered = renameMemory(actingFolder, folderName.trim())
+    close("folder-actions")
+    folderStep = ""
+  action chooseColour(colour: number):
+    send foldered = colourMemory(actingFolder, colour)
+    close("folder-actions")
+    folderStep = ""
+    haptic("selection")
+  action removeFolder:
+    send foldered = removeMemory(actingFolder)
+    close("folder-actions")
+    folderStep = ""
+    if top(nav).name == "memory":
+      nav = back(nav)
+  state folderProblem = ""
+  action folderChanged:
+    match foldered:
+      some(r):
+        folderProblem = r.ok ? "" : r.error
+      none:
+        folderProblem = "Your folder was not changed."
+    shelfAsked = false
   // Connecting by tap: "looking", "found", "asked", "waiting" or "connected".
   state linkPhase = "looking"
   state linkPeer: Peer[1] = []
@@ -1584,8 +1703,8 @@ component App:
                 box-sizing="border-box"
                 padding-top="env(safe-area-inset-top)"
                 // Story screens are black up to the top of the phone, and the recap is paper.
-                background-color=(e.name == "storyNew" || e.name == "storyMine" || e.name == "storyView" || e.name == "shot" ? "story.page" : e.name == "recap" ? "scrap.paper" : "home.page")
-                status-bar-style=(e.name == "storyNew" || e.name == "storyMine" || e.name == "storyView" || e.name == "shot" ? "light-content" : e.name == "recap" ? "dark-content" : "auto")
+                background-color=(e.name == "storyNew" || e.name == "storyMine" || e.name == "storyView" || e.name == "shot" || e.name == "keptShot" ? "story.page" : e.name == "recap" || e.name == "replay" ? "scrap.paper" : "home.page")
+                status-bar-style=(e.name == "storyNew" || e.name == "storyMine" || e.name == "storyView" || e.name == "shot" || e.name == "keptShot" ? "light-content" : e.name == "recap" || e.name == "replay" ? "dark-content" : "auto")
                 if e.name == "chats":
                   column width="100%" height="100%" box-sizing="border-box":
                     header display="flex" align-items="center" padding="14px 8px 16px 18px" flex-shrink=0:
@@ -1654,7 +1773,8 @@ component App:
                     setNotify=setNotify,
                     clearCache=clearCache,
                     logOut=logOut,
-                    deleteAccount=openErase
+                    deleteAccount=openErase,
+                    openShelf=openShelf
                   )
                 elif e.name == "erasing":
                   DeleteAccountScreen(problem=eraseProblem, busy=pending(erasedAccount), confirm=eraseAccount, leave=goBack)
@@ -1803,7 +1923,7 @@ component App:
                       name=c.name,
                       photo=c.photo,
                       recap=recaps.filter(r => r.chat == c.id),
-                      shots=wallShots,
+                      shots=wallShots.map(s => s.url),
                       deletes=c.deletes,
                       kept=keptResult,
                       keeping=pending(keeping),
@@ -1824,6 +1944,54 @@ component App:
                       leave=goBack,
                       finish=finishRecap
                     )
+                elif e.name == "replay":
+                  for c in folders.filter(x => x.id == e.params.id) key=c.id:
+                    RecapScreen(
+                      name=c.title,
+                      photo=(c.covers.length > 0 ? c.covers.map(x => x.url).slice(0, 1).join("") : myPhoto),
+                      recap=recaps.filter(r => r.chat == c.id),
+                      shots=folderUrls,
+                      deletes=c.deletes,
+                      kept=keptResult,
+                      keeping=pending(keeping),
+                      still=screen.prefersReducedMotion,
+                      card=recapCard,
+                      tally=tally,
+                      slide=slide,
+                      paused=pressing,
+                      bare=(pressing && held),
+                      down=holdDown,
+                      up=holdUp,
+                      cancel=holdCancel,
+                      next=recapNext,
+                      previous=recapBack,
+                      again=recapAgain,
+                      saveAll=savePhotos(c.title),
+                      keep=keepChosen,
+                      leave=goBack,
+                      finish=finishRecap
+                    )
+                elif e.name == "shelf":
+                  ShelfScreen(shelf=shelf, problem=folderProblem, open=openFolder, hold=holdFolder, again=loadShelf, leave=goBack)
+                elif e.name == "memory":
+                  for c in folders.filter(x => x.id == e.params.id) key=c.id:
+                    FolderScreen(
+                      item=c,
+                      album=folderShots,
+                      loaded=(folderPhotos.filter(w => w.ok).length > 0),
+                      failed=(folderPhotos.filter(w => !w.ok).length > 0),
+                      ready=(recaps.filter(r => r.chat == c.id && r.ok).length > 0),
+                      problem=folderProblem,
+                      recap=replayMemory,
+                      view=viewKept,
+                      more=holdFolder(c.id),
+                      again=folderAgain,
+                      leave=goBack
+                    )
+                elif e.name == "keptShot":
+                  for c in folders.filter(x => x.id == e.params.id) key=c.id:
+                    for shot in album.filter(s => s.id == e.params.shot).slice(0, 1) key=shot.id:
+                      ViewerScreen(album=album, start=shot.index, width=screen.width, height=screen.height, still=screen.prefersReducedMotion, save=savePhotos(c.title), leave=goBack)
                 elif e.name == "connect":
                   ConnectScreen(phase=linkPhase, myPhoto=myPhoto, found=linkPeer, nearby=around, sensor=motion.ready, felt=feltTap, problem=linkProblem, circle=linkCircle, codeProblem=codeProblem, pick=pickPeer, offer=offerLink, accept=acceptLink, reject=rejectLink, hello=sayHello, join=joinByCode, leave=goBack)
                 elif e.name == "compose":
@@ -1858,6 +2026,14 @@ component App:
               transition="opacity 150ms ease-in, scale 150ms ease-in"
               button class=Press press=toggleUnread testId="toggle-unread" appearance="none" width="100%" box-sizing="border-box" height=52 padding="0 16px" border="none" background-color="transparent" display="flex" align-items="center" justify-content="center":
                 text (onlyUnread ? "Show all chats" : "Show unread only") font-size=16 font-weight=500 color="home.ink"
+
+      // What can be done with a memory's folder.
+      dialog id="folder-actions" popover="manual" class=Frost aria-label="Folder actions" closedby="any" close=folderActionsClosed position="absolute" inset=0 margin=0 padding=0 width="100%" height="calc(100% - env(safe-area-inset-top))" max-width="100%" max-height="100%" border="none" background-color="home.veil":
+        view position="relative" width="100%" height="100%" display="flex" align-items="center" justify-content="center":
+          button press=leaveFolderActions testId="folder-actions-outside" aria-label="Close" appearance="none" position="absolute" left=0 top=0 width="100%" height="100%" padding=0 border="none" background-color="transparent"
+          if folderStep != "":
+            for m in folders.filter(x => x.id == actingFolder) key=m.id:
+              FolderDialog(item=m, step=folderStep, name=folderName, inside=(top(nav).name == "memory"), open=openActing, rename=askRename, edit=editFolderName, save=saveFolderName, colours=askColour, choose=chooseColour, ask=askRemove, remove=removeFolder, cancel=leaveFolderActions)
 
       // Clearing or deleting a chat, asked twice. Held in the list or chosen in its details.
       dialog id="chat-actions" popover="manual" class=Frost aria-label="Chat actions" closedby="any" close=chatActionsClosed position="absolute" inset=0 margin=0 padding=0 width="100%" height="calc(100% - env(safe-area-inset-top))" max-width="100%" max-height="100%" border="none" background-color="home.veil":

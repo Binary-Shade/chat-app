@@ -1,7 +1,8 @@
 //! What a community leaves behind: its photo wall, the recap when it ends, and its deletion.
 //!
 //! An ended community stays for `KEPT_DAYS`, so that members can save photos and keep people.
-//! Then it is deleted with its messages and every photo that nothing else shows.
+//! Then it is deleted with its messages and every photo that nothing else shows. What its members
+//! keep afterwards is in `memories`.
 
 use crate::{
     AppState,
@@ -155,6 +156,7 @@ async fn close(
         .execute(&mut *tx)
         .await?;
     note(&mut tx, id, user, "closed", None, None).await?;
+    crate::memories::keep(&mut tx, id).await?;
     let recipients = members(&mut tx, id).await?;
     tx.commit().await?;
     Event::updated(&state, &recipients, id, user);
@@ -190,6 +192,8 @@ async fn purge(state: &AppState) -> Result<(), sqlx::Error> {
         .bind(id)
         .fetch_all(&mut *tx)
         .await?;
+        // Its members' memories are written before anything goes.
+        crate::memories::keep(&mut tx, id).await?;
         let media: Vec<Uuid> = sqlx::query_scalar(
             "SELECT media_id FROM messages WHERE conversation_id=$1 AND media_id IS NOT NULL
              UNION SELECT photo_id FROM conversations WHERE id=$1 AND photo_id IS NOT NULL",
@@ -201,17 +205,8 @@ async fn purge(state: &AppState) -> Result<(), sqlx::Error> {
             .bind(id)
             .execute(&mut *tx)
             .await?;
-        // A photo that another chat, story, community or profile still shows stays.
-        sqlx::query(
-            "DELETE FROM media WHERE id=ANY($1)
-             AND NOT EXISTS(SELECT 1 FROM messages WHERE media_id=media.id)
-             AND NOT EXISTS(SELECT 1 FROM stories WHERE media_id=media.id)
-             AND NOT EXISTS(SELECT 1 FROM conversations WHERE photo_id=media.id)
-             AND NOT EXISTS(SELECT 1 FROM users WHERE avatar_key='m-' || media.id::text)",
-        )
-        .bind(&media)
-        .execute(&mut *tx)
-        .await?;
+        // A photo that a chat, story, community, profile or memory still shows stays.
+        crate::memories::drop_unshown(&mut tx, &media).await?;
         tx.commit().await?;
         Event::updated(state, &recipients, id, Uuid::nil());
     }
@@ -224,6 +219,9 @@ pub fn keep_purging(state: AppState) {
         let mut every = tokio::time::interval(Duration::from_secs(600));
         loop {
             every.tick().await;
+            if let Err(error) = crate::memories::sweep(&state.database).await {
+                eprintln!("could not keep memories: {error}");
+            }
             if let Err(error) = purge(&state).await {
                 eprintln!("could not delete ended communities: {error}");
             }

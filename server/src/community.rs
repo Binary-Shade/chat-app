@@ -196,6 +196,10 @@ pub(crate) async fn edit(
         .bind(hours as i32)
         .execute(&mut *tx)
         .await?;
+        sqlx::query("DELETE FROM memories WHERE id=$1")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
         note(&mut tx, id, user, "ends", None, None).await?;
     }
     if let Some(name) = name {

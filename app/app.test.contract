@@ -1578,3 +1578,68 @@ test "a community with no photos skips the days":
   tap "back"
   clock +200
   expect tree has "recap-title"
+
+test "a folder on the memories shelf holds the photos and plays the recap":
+  answer fetch "http://192.168.1.2:8787/v1/memories" method GET with 200 {"memories":[{"id":"g9","title":"Goa trip","colour":0,"photo":null,"from":1798429458274,"to":1798515858274,"members":2,"photos":2,"cover":["m2","m1"],"open":false}]}
+  answer fetch "http://192.168.1.2:8787/v1/memories/g9" method GET with 200 {"id":"g9","title":"Goa trip","photo":null,"messages":14,"from":1798429458274,"to":1798515858274,"days":2,"members":2,"open":false,"people":[{"id":"p-c1","name":"Ravi Menon","email":"ravi@example.com","avatar_key":"oggy","saved":false}],"shots":[{"id":"ph2","sender_id":"ravi","sender_name":"Ravi Menon","sender_avatar":null,"media":{"id":"m2","width":800,"height":600},"sent_at":1798515858274},{"id":"ph1","sender_id":"ravi","sender_name":"Ravi Menon","sender_avatar":null,"media":{"id":"m1","width":800,"height":600},"sent_at":1798515858274}]}
+  clock settle
+  type "auth-email" "alex@example.com"
+  type "auth-password" "fixture-password"
+  tap "submit"
+  clock +100
+  tap "tab-settings"
+  clock +300
+  tap "memories-shelf"
+  clock +600
+  expect text "shelf-count" == "1 folder"
+  expect text "folder-name-g9" == "Goa trip"
+  tap "folder-g9"
+  clock +600
+  expect text "title" == "Goa trip"
+  expect text "folder-count" == "2 items"
+  expect tree has "kept-photo-ph1"
+  expect tree has "kept-photo-ph2"
+  tap "memory-recap"
+  clock +600
+  expect text "recap-title" == "That was a good one"
+  tap "recap-close"
+  clock +300
+  expect tree has "memory-grid"
+  tap "back"
+  clock +300
+  expect tree has "folder-g9"
+
+test "a folder is renamed, recoloured and removed like a file":
+  answer fetch "http://192.168.1.2:8787/v1/memories" method GET with 200 {"memories":[{"id":"g9","title":"Goa trip","colour":0,"photo":null,"from":1798429458274,"to":1798515858274,"members":2,"photos":2,"cover":["m2","m1"],"open":false}]}
+  clock settle
+  type "auth-email" "alex@example.com"
+  type "auth-password" "fixture-password"
+  tap "submit"
+  clock +100
+  tap "tab-settings"
+  clock +300
+  tap "memories-shelf"
+  clock +600
+  tap "folder-g9" contextmenu
+  tap "folder-rename"
+  type "folder-field" "Beach days"
+  answer fetch "http://192.168.1.2:8787/v1/memories/g9" method PATCH with 204
+  answer fetch "http://192.168.1.2:8787/v1/memories" method GET with 200 {"memories":[{"id":"g9","title":"Beach days","colour":0,"photo":null,"from":1798429458274,"to":1798515858274,"members":2,"photos":2,"cover":["m2","m1"],"open":false}]}
+  tap "folder-save"
+  clock +600
+  expect text "folder-name-g9" == "Beach days"
+  tap "folder-g9" contextmenu
+  tap "folder-colour"
+  answer fetch "http://192.168.1.2:8787/v1/memories/g9" method PATCH with 204
+  answer fetch "http://192.168.1.2:8787/v1/memories" method GET with 200 {"memories":[{"id":"g9","title":"Beach days","colour":2,"photo":null,"from":1798429458274,"to":1798515858274,"members":2,"photos":2,"cover":["m2","m1"],"open":false}]}
+  tap "colour-2"
+  clock +600
+  expect fetch "http://192.168.1.2:8787/v1/memories/g9" method PATCH times == 2
+  tap "folder-g9" contextmenu
+  tap "folder-remove"
+  expect fetch "http://192.168.1.2:8787/v1/memories/g9" method DELETE times == 0
+  answer fetch "http://192.168.1.2:8787/v1/memories/g9" method DELETE with 204
+  answer fetch "http://192.168.1.2:8787/v1/memories" method GET with 200 {"memories":[]}
+  tap "folder-confirm-remove"
+  clock +600
+  expect tree has "shelf-empty"
