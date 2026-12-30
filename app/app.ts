@@ -772,7 +772,7 @@ export async function circlePhotos(chat: string, me: string, offset: number, now
 type Snap = { id: string, url: string, slot: number }
 type Ticket = { key: string, title: string, date: string, count: number, shots: Snap[] }
 type Cell = { key: string, num: string, url: string, count: number, inside: boolean, week: number }
-type Star = { headline: string, line: string, faces: { id: string, photo: string }[], shots: Snap[] }
+type Star = { headline: string, line: string, faces: { id: string, name: string, photo: string }[], shots: (Snap & { by: string })[] }
 type Memory = { id: string, title: string, range: string, colour: number, covers: Snap[], photos: number, deletes: string }
 type Comment = { id: string, name: string, face: string, text: string, likes: number, slot: number }
 type Member = { id: string, name: string, short: string, email: string, photo: string, saved: boolean, slot: number }
@@ -869,21 +869,23 @@ function tell(chat: string, r: any, album: any[], said: Saved[], me: string, min
   const star: Star[] = []
   if (best > 0) {
     const theirs = winners.slice(0, 2).map(w => pictured.filter(p => p.sender_id === w.id))
-    const shots: Snap[] = []
+    const shots: (Snap & { by: string })[] = []
+    // In a tie, each name goes under its face and on its pictures.
+    const tagged = (who: { name: string }) => winners.length > 1 ? who.name.split(" ")[0] : ""
     for (let turn = 0; shots.length < 3 && theirs.some(list => turn < list.length); turn++) {
       for (const list of theirs) {
         if (turn < list.length && shots.length < 3) {
           const p = list[+turn]
-          shots.push({ id: p.id, url: mediaUrl(p.media.id), slot: shots.length })
+          shots.push({ id: p.id, url: mediaUrl(p.media.id), slot: shots.length, by: tagged(winners.find(w => w.id === p.sender_id)!) })
         }
       }
     }
     const one = winners.length === 1
     star.push({
-      headline: one ? (winners[0].id === me ? "That was you" : winners[0].name) : winners.length === 2 ? winners[0].name + " & " + winners[1].name : "A shared win",
-      line: !one ? (winners.length === 2 ? "took " + best + " each" : winners.length + " people took " + best + " each")
+      headline: one ? (winners[0].id === me ? "That was you" : winners[0].name) : winners.length === 2 ? "It's a tie!" : "A shared win",
+      line: !one ? (winners.length === 2 ? best + (best === 1 ? " photo each" : " photos each") : winners.length + " people took " + best + " each")
         : (winners[0].id === me ? "You took " : "took ") + (all.length === 1 ? "the only photo" : best + " of " + all.length + " photos"),
-      faces: winners.slice(0, 3).map(w => ({ id: w.id, photo: w.photo })), shots
+      faces: winners.slice(0, 3).map(w => ({ id: w.id, name: tagged(w), photo: w.photo })), shots
     })
   }
 

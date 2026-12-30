@@ -1951,7 +1951,7 @@ component App:
                       photo=(c.covers.length > 0 ? c.covers.map(x => x.url).slice(0, 1).join("") : myPhoto),
                       recap=recaps.filter(r => r.chat == c.id),
                       shots=folderUrls,
-                      deletes=c.deletes,
+                      deletes="",
                       kept=keptResult,
                       keeping=pending(keeping),
                       still=screen.prefersReducedMotion,
