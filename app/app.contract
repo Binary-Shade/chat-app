@@ -540,15 +540,69 @@ component App:
   state keptResult: Kept[1] = []
   // Communities whose story has opened by itself, which it does once.
   state recapSeen = "," persist
-  // The card of the story that is up. The first two move on by themselves.
+  // The card of the story that is up. Those that only show something move on by themselves.
   state recapCard = 0
-  task recapTurning when top(nav).name == "recap" && recapCard < 2 && recaps.filter(r => r.ok).length > 0 key=recapCard:
-    after(6000, recapNext)
+  derive recapCards = match recaps.at(0) { case some(r) => r.cards, case none => [] }
+  derive recapKind = recapCards.filter((k, i) => i == recapCard).join(",")
+  // A finger on the screen stops the story. The seven seconds are counted in quarters, so they
+  // carry on from where they stopped.
+  state pressing = false
+  state held = false
+  state waited = 0
+  task recapTurning when top(nav).name == "recap" && !pressing && (recapKind == "cover" || recapKind == "days" || recapKind == "crew" || recapKind == "star" || recapKind == "post") key=`${recapCard}:${waited}`:
+    after(250, recapWait)
+  action recapWait:
+    if waited < 27:
+      waited = waited + 1
+    elif recapCard < recapCards.length - 1:
+      tally = 0
+      slide = 0
+      waited = 0
+      recapCard = recapCard + 1
+  action holdDown:
+    pressing = true
+    held = false
+  task recapHolding when pressing && !held:
+    after(220, holdLong)
+  action holdLong:
+    held = true
+  action holdUp:
+    pressing = false
+  action holdCancel:
+    pressing = false
+    held = false
+  // The camera's flash is felt as well as seen.
+  task recapFlash when top(nav).name == "recap" && recapKind == "star" key=recapCard:
+    after(750, flashBuzz)
+  action flashBuzz:
+    haptic("impact-medium")
+  // The post's counts run up, and its photos turn.
+  state tally = 0
+  task recapCounting when top(nav).name == "recap" && recapKind == "post" && tally < 30 key=tally:
+    after(tally == 0 ? 350 : 55, countUp)
+  action countUp:
+    if tally == 0:
+      haptic("impact-light")
+    tally = tally + 1
+  state slide = 0
+  task recapSliding when top(nav).name == "recap" && !pressing && recapKind == "post" key=slide:
+    after(1500, nextSlide)
+  action nextSlide:
+    slide = slide + 1
+  // A tap moves on; letting go after a hold only carries on.
   action recapNext:
-    if recapCard < 4:
+    if held:
+      held = false
+    elif recapCard < recapCards.length - 1:
+      tally = 0
+      slide = 0
+      waited = 0
+      pressing = false
       recapCard = recapCard + 1
   action recapBack:
-    if recapCard > 0 && recapCard < 4:
+    if recapCard > 0 && recapCard < recapCards.length - 1:
+      tally = 0
+      waited = 0
       recapCard = recapCard - 1
     else:
       nav = back(nav)
@@ -564,13 +618,16 @@ component App:
     recaps = []
     keptResult = []
     recapCard = 0
+    tally = 0
+    waited = 0
+    pressing = false
+    held = false
     wallAsked = ""
     recapSeen = seen
     nav = push(nav, path("recap", chat))
-    send recapped = circleRecap(chat)
-    send rostered = groupMembers(chat, myId)
+    send recapped = circleRecap(chat, myId, myPhoto, time.utcOffset)
   action recapAgain:
-    send recapped = circleRecap(openId)
+    send recapped = circleRecap(openId, myId, myPhoto, time.utcOffset)
   action recapLoaded:
     match recapped:
       some(r):
@@ -1526,9 +1583,9 @@ component App:
                 inset=0
                 box-sizing="border-box"
                 padding-top="env(safe-area-inset-top)"
-                // Story screens are black up to the top of the phone.
-                background-color=(e.name == "storyNew" || e.name == "storyMine" || e.name == "storyView" || e.name == "shot" ? "story.page" : "home.page")
-                status-bar-style=(e.name == "storyNew" || e.name == "storyMine" || e.name == "storyView" || e.name == "shot" ? "light-content" : "auto")
+                // Story screens are black up to the top of the phone, and the recap is paper.
+                background-color=(e.name == "storyNew" || e.name == "storyMine" || e.name == "storyView" || e.name == "shot" ? "story.page" : e.name == "recap" ? "scrap.paper" : "home.page")
+                status-bar-style=(e.name == "storyNew" || e.name == "storyMine" || e.name == "storyView" || e.name == "shot" ? "light-content" : e.name == "recap" ? "dark-content" : "auto")
                 if e.name == "chats":
                   column width="100%" height="100%" box-sizing="border-box":
                     header display="flex" align-items="center" padding="14px 8px 16px 18px" flex-shrink=0:
@@ -1745,7 +1802,6 @@ component App:
                     RecapScreen(
                       name=c.name,
                       photo=c.photo,
-                      members=(rosterChat == c.id ? roster : []),
                       recap=recaps.filter(r => r.chat == c.id),
                       shots=wallShots,
                       deletes=c.deletes,
@@ -1753,6 +1809,13 @@ component App:
                       keeping=pending(keeping),
                       still=screen.prefersReducedMotion,
                       card=recapCard,
+                      tally=tally,
+                      slide=slide,
+                      paused=pressing,
+                      bare=(pressing && held),
+                      down=holdDown,
+                      up=holdUp,
+                      cancel=holdCancel,
                       next=recapNext,
                       previous=recapBack,
                       again=recapAgain,

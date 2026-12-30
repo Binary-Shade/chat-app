@@ -1403,11 +1403,11 @@ test "photos added to the wall are sent":
 
 test "the admin closes a community and keeps someone":
   answer events "live" with [at 0 {"kind":"presence","conversation_id":"c1","user_id":"ravi","online":true}]
-  answer fetch "http://192.168.1.2:8787/v1/conversations/g1/messages" method GET with 200 {"messages":[{"id":"n1","conversation_id":"g1","sender_id":"ravi","sender_name":"Ravi Menon","client_id":"notice-n1","sequence":1,"text":"added","sent_at":1798515858274,"status":"sent","notice":"added","about_id":"me","about_name":"Alex Morgan"}],"next_cursor":null}
+  answer fetch "http://192.168.1.2:8787/v1/conversations/g1/messages" method GET with 200 {"messages":[{"id":"n1","conversation_id":"g1","sender_id":"ravi","sender_name":"Ravi Menon","client_id":"notice-n1","sequence":1,"text":"added","sent_at":1798515858274,"status":"sent","notice":"added","about_id":"me","about_name":"Alex Morgan"},{"id":"n2","conversation_id":"g1","sender_id":"ravi","sender_name":"Ravi Menon","client_id":"c-n2","sequence":2,"text":"See you all","sent_at":1798515858274,"status":"sent","reactions":[{"user_id":"me","emoji":"heart"}]}],"next_cursor":null}
   answer fetch "http://192.168.1.2:8787/v1/conversations/g1/members" method GET with 200 {"members":[{"id":"p-c1","name":"Ravi Menon","email":"ravi@example.com","avatar_key":"oggy"},{"id":"me","name":"Alex Morgan","email":"alex@example.com","avatar_key":null}]}
   answer fetch "http://192.168.1.2:8787/v1/conversations" method GET with 200 {"conversations":[{"id":"g1","kind":"group","title":"Weekend","avatar_key":null,"peer_id":null,"last_sequence":1,"last_message":{"id":"n1","conversation_id":"g1","sender_id":"ravi","sender_name":"Ravi Menon","client_id":"notice-n1","sequence":1,"text":"added","sent_at":1798515858274,"status":"sent","notice":"added","about_id":"me","about_name":"Alex Morgan"},"delivered":1,"last_read":1,"member_count":3,"unread_count":0,"peer_email":null,"online":false,"admin_id":"me","creator_id":"me","creator_name":"Alex Morgan","about":"Where we eat","created_at":1798515858274},{"id":"c1","kind":"direct","title":"Ravi Menon","avatar_key":null,"peer_id":"p-c1","last_sequence":1,"last_message":{"id":"m1","conversation_id":"c1","sender_id":"ravi","sender_name":"Ravi Menon","client_id":"m1","sequence":1,"text":"Are we still on for lunch?","sent_at":1798515858274,"status":"sent"},"delivered":1,"last_read":0,"member_count":2,"unread_count":1,"peer_email":"ravi@example.com","online":false}]}
   answer fetch "http://192.168.1.2:8787/v1/conversations/g1/photos" method GET with 200 {"photos":[{"id":"ph1","sender_id":"ravi","sender_name":"Ravi Menon","media":{"id":"m1","width":800,"height":600},"sent_at":1798515858274},{"id":"ph2","sender_id":"ravi","sender_name":"Ravi Menon","media":{"id":"m2","width":800,"height":600},"sent_at":1798515858274}]}
-  answer fetch "http://192.168.1.2:8787/v1/conversations/g1/recap" method GET with 200 {"days":2,"members":2,"messages":14,"photos":2,"people":[{"id":"p-c1","name":"Ravi Menon","email":"ravi@example.com","avatar_key":"oggy","saved":false}]}
+  answer fetch "http://192.168.1.2:8787/v1/conversations/g1/recap" method GET with 200 {"days":2,"members":2,"messages":14,"photos":2,"from":1798429458274,"to":1798515858274,"people":[{"id":"p-c1","name":"Ravi Menon","email":"ravi@example.com","avatar_key":"oggy","saved":false}]}
   answer fetch "http://192.168.1.2:8787/v1/conversations/g1/close" method POST with 204
   answer fetch "http://192.168.1.2:8787/v1/contacts" method POST with 200 {"id":"p-c1","name":"Ravi Menon","email":"ravi@example.com","avatar_key":"oggy"}
   clock settle
@@ -1431,11 +1431,27 @@ test "the admin closes a community and keeps someone":
   expect text "recap-title" == "That was a good one"
   tap "recap-next"
   clock +200
-  expect tree has "recap-numbers"
+  expect tree has "recap-days"
+  expect tree missing "recap-calendar"
   tap "recap-next"
   clock +200
-  expect tree has "recap-save"
-  tap "recap-continue"
+  expect tree has "recap-board"
+  tap "recap-next"
+  clock +200
+  expect tree has "recap-star"
+  expect text "recap-top" == "Ravi Menon"
+  expect text "recap-top-line" == "took 2 of 2 photos"
+  tap "recap-next"
+  clock +200
+  expect tree has "recap-post"
+  clock +3000
+  expect text "count-messages" == "14"
+  expect text "count-photos" == "2"
+  expect text "count-likes" == "1"
+  expect text "recap-line" == "You and Ravi were there"
+  expect text "recap-quip" == "About 7 messages a day ✨"
+  expect tree has "comment-n2"
+  tap "recap-next"
   clock +200
   tap "keep-p-c1"
   clock +100
@@ -1444,6 +1460,11 @@ test "the admin closes a community and keeps someone":
   expect fetch "http://192.168.1.2:8787/v1/contacts" method POST times == 1
   expect text "recap-kept" == "1 new contact"
   expect tree has "kept-p-c1"
+  expect tree has "poster"
+  expect tree has "recap-share"
+  tap "recap-remix"
+  clock +100
+  expect tree has "poster"
 
 test "an ended community opens its story once":
   answer events "live" with [at 0 {"kind":"presence","conversation_id":"c1","user_id":"ravi","online":true}]
@@ -1451,7 +1472,7 @@ test "an ended community opens its story once":
   answer fetch "http://192.168.1.2:8787/v1/conversations/g1/members" method GET with 200 {"members":[{"id":"p-c1","name":"Ravi Menon","email":"ravi@example.com","avatar_key":"oggy"},{"id":"me","name":"Alex Morgan","email":"alex@example.com","avatar_key":null}]}
   answer fetch "http://192.168.1.2:8787/v1/conversations" method GET with 200 {"conversations":[{"id":"g1","kind":"group","title":"Weekend","avatar_key":null,"peer_id":null,"last_sequence":1,"last_message":{"id":"n1","conversation_id":"g1","sender_id":"ravi","sender_name":"Ravi Menon","client_id":"notice-n1","sequence":1,"text":"added","sent_at":1798515858274,"status":"sent","notice":"added","about_id":"me","about_name":"Alex Morgan"},"delivered":1,"last_read":1,"member_count":3,"unread_count":0,"peer_email":null,"online":false,"admin_id":"me","ended":true,"ends_at":1798515000000,"creator_id":"me","creator_name":"Alex Morgan","about":"Where we eat","created_at":1798515858274},{"id":"c1","kind":"direct","title":"Ravi Menon","avatar_key":null,"peer_id":"p-c1","last_sequence":1,"last_message":{"id":"m1","conversation_id":"c1","sender_id":"ravi","sender_name":"Ravi Menon","client_id":"m1","sequence":1,"text":"Are we still on for lunch?","sent_at":1798515858274,"status":"sent"},"delivered":1,"last_read":0,"member_count":2,"unread_count":1,"peer_email":"ravi@example.com","online":false}]}
   answer fetch "http://192.168.1.2:8787/v1/conversations/g1/photos" method GET with 200 {"photos":[{"id":"ph1","sender_id":"ravi","sender_name":"Ravi Menon","media":{"id":"m1","width":800,"height":600},"sent_at":1798515858274},{"id":"ph2","sender_id":"ravi","sender_name":"Ravi Menon","media":{"id":"m2","width":800,"height":600},"sent_at":1798515858274}]}
-  answer fetch "http://192.168.1.2:8787/v1/conversations/g1/recap" method GET with 200 {"days":2,"members":2,"messages":14,"photos":2,"people":[{"id":"p-c1","name":"Ravi Menon","email":"ravi@example.com","avatar_key":"oggy","saved":false}]}
+  answer fetch "http://192.168.1.2:8787/v1/conversations/g1/recap" method GET with 200 {"days":2,"members":2,"messages":14,"photos":2,"from":1798429458274,"to":1798515858274,"people":[{"id":"p-c1","name":"Ravi Menon","email":"ravi@example.com","avatar_key":"oggy","saved":false}]}
   clock settle
   type "auth-email" "alex@example.com"
   type "auth-password" "fixture-password"
@@ -1460,8 +1481,8 @@ test "an ended community opens its story once":
   tap "chat-g1"
   clock +1200
   expect tree has "recap-title"
-  clock +6100
-  expect tree has "recap-numbers"
+  clock +7100
+  expect tree has "recap-days"
   tap "recap-close"
   clock +300
   expect tree has "recap-banner"
@@ -1510,3 +1531,50 @@ test "the photo wall filters by who added them":
   tap "back"
   clock +100
   expect text "title" == "Photos"
+
+test "a week-long community gets a calendar":
+  answer events "live" with [at 0 {"kind":"presence","conversation_id":"c1","user_id":"ravi","online":true}]
+  answer fetch "http://192.168.1.2:8787/v1/conversations/g1/messages" method GET with 200 {"messages":[{"id":"n1","conversation_id":"g1","sender_id":"ravi","sender_name":"Ravi Menon","client_id":"notice-n1","sequence":1,"text":"added","sent_at":1798515858274,"status":"sent","notice":"added","about_id":"me","about_name":"Alex Morgan"}],"next_cursor":null}
+  answer fetch "http://192.168.1.2:8787/v1/conversations/g1/members" method GET with 200 {"members":[{"id":"p-c1","name":"Ravi Menon","email":"ravi@example.com","avatar_key":"oggy"},{"id":"me","name":"Alex Morgan","email":"alex@example.com","avatar_key":null}]}
+  answer fetch "http://192.168.1.2:8787/v1/conversations" method GET with 200 {"conversations":[{"id":"g1","kind":"group","title":"Weekend","avatar_key":null,"peer_id":null,"last_sequence":1,"last_message":{"id":"n1","conversation_id":"g1","sender_id":"ravi","sender_name":"Ravi Menon","client_id":"notice-n1","sequence":1,"text":"added","sent_at":1798515858274,"status":"sent","notice":"added","about_id":"me","about_name":"Alex Morgan"},"delivered":1,"last_read":1,"member_count":3,"unread_count":0,"peer_email":null,"online":false,"admin_id":"me","ended":true,"ends_at":1798515000000,"creator_id":"me","creator_name":"Alex Morgan","about":"Where we eat","created_at":1798515858274},{"id":"c1","kind":"direct","title":"Ravi Menon","avatar_key":null,"peer_id":"p-c1","last_sequence":1,"last_message":{"id":"m1","conversation_id":"c1","sender_id":"ravi","sender_name":"Ravi Menon","client_id":"m1","sequence":1,"text":"Are we still on for lunch?","sent_at":1798515858274,"status":"sent"},"delivered":1,"last_read":0,"member_count":2,"unread_count":1,"peer_email":"ravi@example.com","online":false}]}
+  answer fetch "http://192.168.1.2:8787/v1/conversations/g1/photos" method GET with 200 {"photos":[{"id":"ph1","sender_id":"ravi","sender_name":"Ravi Menon","media":{"id":"m1","width":800,"height":600},"sent_at":1798515858274},{"id":"ph2","sender_id":"ravi","sender_name":"Ravi Menon","media":{"id":"m2","width":800,"height":600},"sent_at":1798515858274}]}
+  answer fetch "http://192.168.1.2:8787/v1/conversations/g1/recap" method GET with 200 {"days":2,"members":2,"messages":14,"photos":2,"from":1797997458274,"to":1798515858274,"people":[{"id":"p-c1","name":"Ravi Menon","email":"ravi@example.com","avatar_key":"oggy","saved":false}]}
+  clock settle
+  type "auth-email" "alex@example.com"
+  type "auth-password" "fixture-password"
+  tap "submit"
+  clock +100
+  tap "chat-g1"
+  clock +1200
+  tap "recap-next"
+  clock +200
+  expect tree has "recap-calendar"
+
+test "a community with no photos skips the days":
+  answer events "live" with [at 0 {"kind":"presence","conversation_id":"c1","user_id":"ravi","online":true}]
+  answer fetch "http://192.168.1.2:8787/v1/conversations/g1/messages" method GET with 200 {"messages":[{"id":"n1","conversation_id":"g1","sender_id":"ravi","sender_name":"Ravi Menon","client_id":"notice-n1","sequence":1,"text":"added","sent_at":1798515858274,"status":"sent","notice":"added","about_id":"me","about_name":"Alex Morgan"}],"next_cursor":null}
+  answer fetch "http://192.168.1.2:8787/v1/conversations/g1/members" method GET with 200 {"members":[{"id":"p-c1","name":"Ravi Menon","email":"ravi@example.com","avatar_key":"oggy"},{"id":"me","name":"Alex Morgan","email":"alex@example.com","avatar_key":null}]}
+  answer fetch "http://192.168.1.2:8787/v1/conversations" method GET with 200 {"conversations":[{"id":"g1","kind":"group","title":"Weekend","avatar_key":null,"peer_id":null,"last_sequence":1,"last_message":{"id":"n1","conversation_id":"g1","sender_id":"ravi","sender_name":"Ravi Menon","client_id":"notice-n1","sequence":1,"text":"added","sent_at":1798515858274,"status":"sent","notice":"added","about_id":"me","about_name":"Alex Morgan"},"delivered":1,"last_read":1,"member_count":3,"unread_count":0,"peer_email":null,"online":false,"admin_id":"me","ended":true,"ends_at":1798515000000,"creator_id":"me","creator_name":"Alex Morgan","about":"Where we eat","created_at":1798515858274},{"id":"c1","kind":"direct","title":"Ravi Menon","avatar_key":null,"peer_id":"p-c1","last_sequence":1,"last_message":{"id":"m1","conversation_id":"c1","sender_id":"ravi","sender_name":"Ravi Menon","client_id":"m1","sequence":1,"text":"Are we still on for lunch?","sent_at":1798515858274,"status":"sent"},"delivered":1,"last_read":0,"member_count":2,"unread_count":1,"peer_email":"ravi@example.com","online":false}]}
+  answer fetch "http://192.168.1.2:8787/v1/conversations/g1/photos" method GET with 200 {"photos":[]}
+  answer fetch "http://192.168.1.2:8787/v1/conversations/g1/recap" method GET with 200 {"days":2,"members":2,"messages":14,"photos":0,"from":1798429458274,"to":1798515858274,"people":[{"id":"p-c1","name":"Ravi Menon","email":"ravi@example.com","avatar_key":"oggy","saved":false}]}
+  clock settle
+  type "auth-email" "alex@example.com"
+  type "auth-password" "fixture-password"
+  tap "submit"
+  clock +100
+  tap "chat-g1"
+  clock +1200
+  expect tree has "recap-title"
+  tap "recap-next"
+  clock +200
+  expect tree missing "recap-days"
+  expect tree has "recap-board"
+  tap "recap-next"
+  clock +200
+  expect tree missing "recap-star"
+  expect tree has "recap-post"
+  tap "back"
+  clock +200
+  tap "back"
+  clock +200
+  expect tree has "recap-title"

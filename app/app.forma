@@ -8,6 +8,16 @@ theme
   text.danger = light-dark(#b91c1c, #fca5a5)  pair=home.page
   chat.mineNote = light-dark(#cfcfcf, #4a4a4a)
 
+  scrap.paper = light-dark(#fbf7ee, #fbf7ee)
+  scrap.film = light-dark(#2a2118, #2a2118)
+  scrap.card = light-dark(#ffffff, #ffffff)
+  scrap.ink = light-dark(#1f1b16, #1f1b16)
+  scrap.soft = light-dark(#6b6257, #6b6257)
+  scrap.rule = light-dark(#1f1b1626, #1f1b1626)
+  scrap.tomato = light-dark(#d9482b, #d9482b)
+  scrap.cobalt = light-dark(#2456c9, #2456c9)
+  scrap.leaf = light-dark(#1f7a4d, #1f7a4d)
+  scrap.grape = light-dark(#7040ab, #7040ab)
   home.page = light-dark(#ffffff, #121212)
   home.raised = light-dark(#ffffff, #1f1f1f)
   home.pressed = light-dark(#f7f7f7, #1c1c1c)

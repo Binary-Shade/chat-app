@@ -1,7 +1,6 @@
-// The story a community ends with: who came, what was shared, whom to keep, and goodbye.
+// The story a community ends with, as a scrapbook: a pile of prints, the days, a board of who came,
+// what you made, whom to keep, and a poster to share. The same book fits a trip, a party or a fest.
 use Press, Icon, Pill from "./ui.contract"
-use Gathering from "./circles.contract"
-use Contact from "./screens.contract"
 use Shot from "./wall.contract"
 
 // Someone in the community I could keep as a contact.
@@ -12,6 +11,53 @@ type Person = {
   email: string,
   photo: string,
   saved: bool,
+  slot: number,
+}
+
+type Snap = {
+  id: string,
+  url: string,
+  slot: number,
+}
+
+type Ticket = {
+  key: string,
+  title: string,
+  date: string,
+  count: number,
+  shots: Snap[3],
+}
+
+// A day on the calendar. Those outside the event are only there to square the weeks.
+type Cell = {
+  key: string,
+  num: string,
+  url: string,
+  count: number,
+  inside: bool,
+  week: number,
+}
+
+type Comment = {
+  id: string,
+  name: string,
+  face: string,
+  text: string,
+  likes: number,
+  slot: number,
+}
+
+type Face = {
+  id: string,
+  photo: string,
+}
+
+// Who added the most, in words, with their faces and some of their pictures.
+type Star = {
+  headline: string,
+  line: string,
+  faces: Face[3],
+  shots: Snap[3],
 }
 
 type Recap = {
@@ -22,6 +68,23 @@ type Recap = {
   messages: number,
   photos: number,
   people: Person[128],
+  range: string,
+  // Which of the four colours this community's book is in.
+  look: number,
+  // The cards this event has enough for, in order.
+  cards: string[8],
+  prints: Snap[9],
+  // "tickets" or "calendar".
+  mode: string,
+  tickets: Ticket[3],
+  cells: Cell[35],
+  crew: Person[8],
+  star: Star[1],
+  quip: string,
+  // Reactions to what was said, who was there in words, and a few of the lines.
+  likes: number,
+  line: string,
+  comments: Comment[3],
 }
 
 type Kept = {
@@ -30,79 +93,448 @@ type Kept = {
   error: string,
 }
 
-keyframes cardIn:
-  from opacity=0 translate="0px 26px"
-  to opacity=1 translate="0px 0px"
-
-keyframes popUp:
-  from opacity=0 scale=0.4
-  to opacity=1 scale=1
-
 keyframes fill:
   from scale="0 1"
   to scale="1 1"
 
-keyframes fromLeft:
-  from opacity=0 translate="-140px 60px" rotate="-30deg" scale=1.5
-  to opacity=1 translate="0px 0px" rotate="-5deg" scale=1
+keyframes rise:
+  from opacity=0 translate="0px 30px"
+  to opacity=1 translate="0px 0px"
 
-keyframes fromRight:
-  from opacity=0 translate="140px 60px" rotate="30deg" scale=1.5
-  to opacity=1 translate="0px 0px" rotate="5deg" scale=1
+keyframes slap:
+  0% opacity=0 scale=2.1 rotate="-12deg"
+  70% opacity=1 scale=0.94 rotate="2deg"
+  100% opacity=1 scale=1 rotate="0deg"
 
-keyframes fromBelow:
-  from opacity=0 translate="0px 160px" scale=1.5
+keyframes pinned:
+  from opacity=0 scale=1.7 translate="0px -30px"
+  to opacity=1 scale=1 translate="0px 0px"
+
+keyframes dealt:
+  from opacity=0 translate="0px 60px" scale=0.7
   to opacity=1 translate="0px 0px" scale=1
+
+// A heart over the picture, as when a post is double tapped.
+keyframes hearted:
+  0% opacity=0 scale=0.2
+  30% opacity=1 scale=1.2
+  45% opacity=1 scale=1
+  78% opacity=1 scale=1
+  100% opacity=0 scale=1.3
 
 keyframes dropIn:
-  from opacity=0 translate="0px -130px" scale=1.3
-  to opacity=1 translate="0px 0px" scale=1
+  0% opacity=0 translate="0px -260px" scale=1.1
+  70% opacity=1 translate="0px 12px" scale=1
+  100% opacity=1 translate="0px 0px" scale=1
 
-keyframes foldAway:
-  0% opacity=1 scale=1 rotate="0deg"
-  30% opacity=1 scale=1.08 rotate="-4deg"
-  100% opacity=0.25 scale=0.55 rotate="14deg"
+keyframes flash:
+  0% opacity=0
+  12% opacity=0.95
+  100% opacity=0
 
-// One story bar: full, filling, or waiting.
-component Bar(state: number, still: bool):
+keyframes click:
+  0% scale=1
+  40% scale=0.94
+  100% scale=1
+
+// Each print comes out of the slot, hangs, then fans to its place.
+keyframes ejectLeft:
+  0% opacity=0 translate="104px -142px" rotate="0deg"
+  5% opacity=1 translate="104px -142px" rotate="0deg"
+  55% opacity=1 translate="104px 0px" rotate="0deg"
+  100% opacity=1 translate="0px 6px" rotate="-10deg"
+
+keyframes ejectMiddle:
+  0% opacity=0 translate="0px -142px"
+  5% opacity=1 translate="0px -142px"
+  55% opacity=1 translate="0px 0px"
+  100% opacity=1 translate="0px 0px"
+
+keyframes ejectRight:
+  0% opacity=0 translate="-104px -142px" rotate="0deg"
+  5% opacity=1 translate="-104px -142px" rotate="0deg"
+  55% opacity=1 translate="-104px 0px" rotate="0deg"
+  100% opacity=1 translate="0px 6px" rotate="10deg"
+
+// Instant film comes up out of the dark.
+keyframes develop:
+  0% opacity=1
+  35% opacity=0.9
+  100% opacity=0
+
+keyframes wobble:
+  from rotate="-7deg"
+  to rotate="7deg"
+
+keyframes land0:
+  from opacity=0 translate="-240px -60px" rotate="-36deg" scale=1.5
+  to opacity=1 translate="0px 0px" rotate="-9deg" scale=1
+
+keyframes land1:
+  from opacity=0 translate="240px -80px" rotate="32deg" scale=1.5
+  to opacity=1 translate="0px 0px" rotate="8deg" scale=1
+
+keyframes land2:
+  from opacity=0 translate="0px -320px" rotate="-12deg" scale=1.5
+  to opacity=1 translate="0px 0px" rotate="-3deg" scale=1
+
+keyframes land3:
+  from opacity=0 translate="-260px 80px" rotate="28deg" scale=1.5
+  to opacity=1 translate="0px 0px" rotate="7deg" scale=1
+
+keyframes land4:
+  from opacity=0 translate="260px 60px" rotate="-32deg" scale=1.5
+  to opacity=1 translate="0px 0px" rotate="-8deg" scale=1
+
+keyframes land5:
+  from opacity=0 translate="-60px 300px" rotate="16deg" scale=1.5
+  to opacity=1 translate="0px 0px" rotate="4deg" scale=1
+
+keyframes land6:
+  from opacity=0 translate="120px 300px" rotate="-24deg" scale=1.5
+  to opacity=1 translate="0px 0px" rotate="-6deg" scale=1
+
+keyframes land7:
+  from opacity=0 translate="-280px 0px" rotate="44deg" scale=1.5
+  to opacity=1 translate="0px 0px" rotate="11deg" scale=1
+
+keyframes land8:
+  from opacity=0 translate="280px 0px" rotate="-48deg" scale=1.5
+  to opacity=1 translate="0px 0px" rotate="-12deg" scale=1
+
+keyframes drawn:
+  from scale="0 1"
+  to scale="1 1"
+
+// One story bar: full, filling, or waiting. Cards that wait for a tap show theirs full.
+component Bar(state: number, ink: string, still: bool, paused: bool):
   view:
-    view flex=1 height=3 border-radius=2 overflow="hidden" background-color="home.picked":
+    view flex=1 height=4 border-radius=2 overflow="hidden" background-color="scrap.rule":
       if state == 2:
-        view width="100%" height=3 background-color="home.ink"
+        view width="100%" height=4 background-color=ink
       elif state == 1:
-        view width="100%" height=3 background-color="home.ink" transform-origin="left center" animation=(still ? "none" : "fill 6000ms linear both")
+        view width="100%" height=4 background-color=ink transform-origin="left center" animation=(still ? "none" : paused ? "fill 7000ms linear both paused" : "fill 7000ms linear both")
 
-component Stat(value: number, label: string, delay: string, still: bool):
+component Print(url: string, width: number, height: number):
   view:
-    column align-items="center" animation=(still ? "none" : delay):
-      text `${value}` font-size=56 font-weight=700 line-height=1.1 color="home.ink"
-      text label font-size=15 color="home.note"
+    view width=width height=height padding=7 box-sizing="border-box" background-color="scrap.card" box-shadow="0 8px 20px #00000033":
+      image url alt="" width=(width - 14) height=(width - 14) object-fit="cover"
 
-component Print(url: string, move: string, still: bool):
+// A strip of washi tape in the book's colour.
+component Tape(ink: string, width: number):
   view:
-    view width=104 height=128 padding=5 box-sizing="border-box" border-radius=10 background-color="home.raised" box-shadow="0 6px 18px #00000026" animation=(still ? "none" : move):
-      image url alt="" width=94 height=118 border-radius=6 object-fit="cover"
+    view width=width height=18 background-color=ink opacity=0.55
 
-component Face(person: Person, chosen: bool, still: bool, toggle: action(string)):
-  derive ringed = chosen || person.saved
+component Polaroid(photo: string, label: string, key: string):
   view:
-    button press=toggle(person.id) testId=`keep-${person.id}` aria-label=person.name aria-pressed=ringed disabled=person.saved appearance="none" width="33.3%" padding="8px 0" border="none" background-color="transparent" display="flex" flex-direction="column" align-items="center" gap=6:
-      view position="relative" width=84 height=84 scale=(chosen ? 1.08 : 1) transition="scale 180ms cubic-bezier(0.2, 1.8, 0.35, 1)":
-        image person.photo alt="" width=84 height=84 box-sizing="border-box" border-radius=42 border-width=(ringed ? 4 : 0) border-style="solid" border-color=(person.saved ? "home.picked" : "badge.fill") object-fit="cover"
-        if ringed:
-          row position="absolute" right=0 bottom=0 width=26 height=26 border-radius=13 box-sizing="border-box" border-width=2 border-style="solid" border-color="home.page" background-color=(person.saved ? "home.picked" : "badge.fill") align-items="center" justify-content="center" animation=(still ? "none" : "popUp 260ms cubic-bezier(0.2, 1.8, 0.35, 1) both"):
-            Icon(d="M20 6L9 17l-5-5", ink=(person.saved ? "home.ink" : "badge.ink"), size=13, line=3)
-      text person.short font-size=13 font-weight=600 color="home.ink" white-space="nowrap" overflow="hidden" text-overflow="ellipsis" max-width=100
+    column testId=key position="relative" width=72 height=88 padding=5 box-sizing="border-box" align-items="center" gap=3 background-color="scrap.card" box-shadow="0 5px 14px #00000033":
+      image photo alt=label width=62 height=62 object-fit="cover"
+      text label font-size=10 font-weight=700 color="scrap.ink" white-space="nowrap" overflow="hidden" text-overflow="ellipsis" max-width=62
+      image "assets/scrap/pin.png" alt="" position="absolute" left=24 top=-12 width=24 height=24 object-fit="contain"
+
+component Sticker(src: string, size: number, still: bool):
+  view:
+    view width=size height=size pointer-events="none" animation=(still ? "none" : "wobble 2600ms ease-in-out infinite alternate"):
+      image src alt="" width=size height=size object-fit="contain"
+
+component CoverCard(name: string, photo: string, range: string, prints: Snap[9], people: Person[128], ink: string, still: bool):
+  view:
+    column width="100%" align-items="center" gap=4:
+      view position="relative" width=340 height=450 flex-shrink=0:
+        // With no photos, the community's own picture and its people make the pile.
+        if prints.length == 0:
+          view position="absolute" left=85 top=110 width=170 height=192 animation=(still ? "land2 1ms both" : "land2 620ms ease-out 100ms both"):
+            Print(url=photo, width=170, height=192)
+          for p in people.slice(0, 1) key=p.id:
+            view position="absolute" left=14 top=50 width=130 height=152 animation=(still ? "land0 1ms both" : "land0 620ms ease-out 300ms both"):
+              Print(url=p.photo, width=130, height=152)
+          for p in people.slice(1, 2) key=p.id:
+            view position="absolute" left=196 top=260 width=130 height=152 animation=(still ? "land4 1ms both" : "land4 620ms ease-out 500ms both"):
+              Print(url=p.photo, width=130, height=152)
+      for s in prints.filter(x => x.slot == 0) key=s.id:
+        view position="absolute" left=8 top=26 width=150 height=172 animation=(still ? "land0 1ms both" : "land0 620ms cubic-bezier(0.2, 1.15, 0.35, 1) 100ms both"):
+          Print(url=s.url, width=150, height=172)
+      for s in prints.filter(x => x.slot == 1) key=s.id:
+        view position="absolute" left=176 top=10 width=156 height=178 animation=(still ? "land1 1ms both" : "land1 620ms cubic-bezier(0.2, 1.15, 0.35, 1) 270ms both"):
+          Print(url=s.url, width=156, height=178)
+      for s in prints.filter(x => x.slot == 2) key=s.id:
+        view position="absolute" left=96 top=108 width=160 height=182 animation=(still ? "land2 1ms both" : "land2 620ms cubic-bezier(0.2, 1.15, 0.35, 1) 440ms both"):
+          Print(url=s.url, width=160, height=182)
+      for s in prints.filter(x => x.slot == 3) key=s.id:
+        view position="absolute" left=0 top=206 width=148 height=170 animation=(still ? "land3 1ms both" : "land3 620ms cubic-bezier(0.2, 1.15, 0.35, 1) 610ms both"):
+          Print(url=s.url, width=148, height=170)
+      for s in prints.filter(x => x.slot == 4) key=s.id:
+        view position="absolute" left=188 top=196 width=146 height=168 animation=(still ? "land4 1ms both" : "land4 620ms cubic-bezier(0.2, 1.15, 0.35, 1) 780ms both"):
+          Print(url=s.url, width=146, height=168)
+      for s in prints.filter(x => x.slot == 5) key=s.id:
+        view position="absolute" left=70 top=270 width=150 height=172 animation=(still ? "land5 1ms both" : "land5 620ms cubic-bezier(0.2, 1.15, 0.35, 1) 950ms both"):
+          Print(url=s.url, width=150, height=172)
+      for s in prints.filter(x => x.slot == 6) key=s.id:
+        view position="absolute" left=150 top=296 width=138 height=160 animation=(still ? "land6 1ms both" : "land6 620ms cubic-bezier(0.2, 1.15, 0.35, 1) 1120ms both"):
+          Print(url=s.url, width=138, height=160)
+      for s in prints.filter(x => x.slot == 7) key=s.id:
+        view position="absolute" left=30 top=118 width=120 height=142 animation=(still ? "land7 1ms both" : "land7 620ms cubic-bezier(0.2, 1.15, 0.35, 1) 1290ms both"):
+          Print(url=s.url, width=120, height=142)
+      for s in prints.filter(x => x.slot == 8) key=s.id:
+        view position="absolute" left=200 top=100 width=118 height=140 animation=(still ? "land8 1ms both" : "land8 620ms cubic-bezier(0.2, 1.15, 0.35, 1) 1460ms both"):
+          Print(url=s.url, width=118, height=140)
+        view position="absolute" left=18 top=160 width=304 height=88 animation=(still ? "none" : "slap 560ms cubic-bezier(0.2, 1.3, 0.35, 1) 1700ms both"):
+          image "assets/scrap/title.png" alt="Recap" width=304 height=88 object-fit="contain"
+        view position="absolute" left=270 top=30:
+          Sticker(src="assets/scrap/star.png", size=58, still=still)
+        view position="absolute" left=2 top=380:
+          Sticker(src="assets/scrap/camera.png", size=70, still=still)
+      column align-items="center" gap=8 animation=(still ? "none" : "rise 500ms ease-out 2100ms both"):
+        view position="relative":
+          text name testId="recap-name" max-width=300 padding="10px 22px" background-color="scrap.card" box-shadow="0 4px 12px #00000026" font-size=22 font-weight=700 text-align="center" color="scrap.ink"
+          view position="absolute" left=-16 top=-6 rotate=-32:
+            Tape(ink=ink, width=50)
+          view position="absolute" right=-16 top=-6 rotate=30:
+            Tape(ink=ink, width=50)
+        text range testId="recap-range" margin-top=4 font-size=14 font-weight=700 color=ink
+        text "That was a good one" testId="recap-title" font-size=14 color="scrap.soft"
+
+component TicketStub(title: string, date: string, count: number, ink: string):
+  view:
+    view position="relative" width=200 height=76 flex-shrink=0:
+      image "assets/scrap/ticket.png" alt="" position="absolute" left=0 top=0 width=200 height=76 object-fit="fill"
+      column position="absolute" left=18 top=18 width=136 align-items="center" gap=1:
+        text title font-size=18 font-weight=700 color="scrap.ink"
+        text `${date} · ${count} ${count == 1 ? "photo" : "photos"}` font-size=12 font-weight=700 color="scrap.ink"
+
+component DaysCard(mode: string, range: string, tickets: Ticket[3], cells: Cell[35], ink: string, still: bool):
+  view:
+    column testId="recap-days" width="100%" align-items="center" gap=12:
+      text (mode == "calendar" ? "Day by day" : "What a time") role="heading" aria-level=2 font-size=28 font-weight=700 color="scrap.ink"
+      text range font-size=14 font-weight=700 color=ink
+      if mode == "calendar":
+        view position="relative" margin-top=26:
+          column testId="recap-calendar" align-items="center" gap=6 padding=10 background-color="scrap.card" box-shadow="0 10px 26px #00000026":
+            row width=320 gap=4:
+              for d in ["M", "T", "W", "T", "F", "S", "S"] key=d:
+                text d width=42 text-align="center" font-size=11 font-weight=700 color="scrap.soft"
+            row width=320 flex-wrap="wrap" gap=4:
+              for c in cells key=c.key:
+                view position="relative" width=42 height=52 overflow="hidden" border-radius=4 box-sizing="border-box" border-width=1 border-style="solid" border-color="scrap.rule" opacity=(c.inside ? 1 : 0.3):
+                  if c.url != "":
+                    view width=42 height=52 animation=(still ? "none" : c.week == 0 ? "dealt 420ms ease-out 300ms both" : c.week == 1 ? "dealt 420ms ease-out 650ms both" : c.week == 2 ? "dealt 420ms ease-out 1000ms both" : c.week == 3 ? "dealt 420ms ease-out 1350ms both" : "dealt 420ms ease-out 1700ms both"):
+                      image c.url alt="" width=42 height=52 object-fit="cover"
+                  text c.num position="absolute" left=3 top=1 padding="0 3px" border-radius=3 background-color=(c.url != "" ? "scrap.card" : "transparent") font-size=10 font-weight=700 color="scrap.ink"
+          image "assets/scrap/clip.png" alt="" position="absolute" left=145 top=-30 width=48 height=52 object-fit="contain"
+      else:
+        for t in tickets key=t.key:
+          column align-items="center" gap=8 animation=(still ? "none" : "rise 500ms ease-out 250ms both"):
+            view testId=`ticket-${t.key}`:
+              TicketStub(title=t.title, date=t.date, count=t.count, ink=ink)
+            row gap=10 justify-content="center":
+              for s in t.shots key=s.id:
+                if s.slot == 1:
+                  view rotate=3:
+                    Print(url=s.url, width=(tickets.length == 1 ? 104 : 84), height=(tickets.length == 1 ? 122 : 96))
+                else:
+                  view rotate=-3:
+                    Print(url=s.url, width=(tickets.length == 1 ? 104 : 84), height=(tickets.length == 1 ? 122 : 96))
+
+component CrewCard(name: string, photo: string, crew: Person[8], total: number, ink: string, still: bool):
+  view:
+    column testId="recap-board" width="100%" align-items="center" gap=10:
+      text "Who was there" role="heading" aria-level=2 font-size=28 font-weight=700 color="scrap.ink"
+      view position="relative" width=320 height=430 flex-shrink=0:
+        for m in crew.filter(x => x.slot == 0) key=m.id:
+          view position="absolute" left=21 top=134 width=175 height=2 rotate=-126.4:
+            view width=175 height=2 background-color="scrap.tomato" animation=(still ? "none" : "drawn 450ms ease-out 500ms both")
+        for m in crew.filter(x => x.slot == 1) key=m.id:
+          view position="absolute" left=124 top=274 width=175 height=2 rotate=53.6:
+            view width=175 height=2 background-color="scrap.tomato" animation=(still ? "none" : "drawn 450ms ease-out 720ms both")
+        for m in crew.filter(x => x.slot == 2) key=m.id:
+          view position="absolute" left=124 top=134 width=175 height=2 rotate=-53.6:
+            view width=175 height=2 background-color="scrap.tomato" animation=(still ? "none" : "drawn 450ms ease-out 940ms both")
+        for m in crew.filter(x => x.slot == 3) key=m.id:
+          view position="absolute" left=21 top=274 width=175 height=2 rotate=126.4:
+            view width=175 height=2 background-color="scrap.tomato" animation=(still ? "none" : "drawn 450ms ease-out 1160ms both")
+        for m in crew.filter(x => x.slot == 4) key=m.id:
+          view position="absolute" left=78 top=122 width=163 height=2 rotate=-90:
+            view width=163 height=2 background-color="scrap.tomato" animation=(still ? "none" : "drawn 450ms ease-out 1380ms both")
+        for m in crew.filter(x => x.slot == 5) key=m.id:
+          view position="absolute" left=74 top=290 width=173 height=2 rotate=90:
+            view width=173 height=2 background-color="scrap.tomato" animation=(still ? "none" : "drawn 450ms ease-out 1600ms both")
+        for m in crew.filter(x => x.slot == 6) key=m.id:
+          view position="absolute" left=40 top=204 width=120 height=2 rotate=180:
+            view width=120 height=2 background-color="scrap.tomato" animation=(still ? "none" : "drawn 450ms ease-out 1820ms both")
+        for m in crew.filter(x => x.slot == 7) key=m.id:
+          view position="absolute" left=160 top=204 width=120 height=2 rotate=0:
+            view width=120 height=2 background-color="scrap.tomato" animation=(still ? "none" : "drawn 450ms ease-out 2040ms both")
+        view position="absolute" left=104 top=141 width=112 height=132 animation=(still ? "none" : "slap 500ms cubic-bezier(0.2, 1.3, 0.35, 1) both"):
+          column position="relative" width=112 height=128 padding=6 box-sizing="border-box" align-items="center" gap=3 background-color="scrap.card" box-shadow="0 8px 20px #00000040":
+            image photo alt="" width=100 height=96 object-fit="cover"
+            text name font-size=11 font-weight=700 color=ink white-space="nowrap" overflow="hidden" text-overflow="ellipsis" max-width=100
+            image "assets/scrap/pin.png" alt="" position="absolute" left=42 top=-14 width=30 height=30 object-fit="contain"
+        for m in crew.filter(x => x.slot == 0) key=m.id:
+          view position="absolute" left=20 top=22 width=72 height=92 animation=(still ? "none" : "pinned 420ms cubic-bezier(0.2, 1.6, 0.35, 1) 750ms both"):
+            view width=72 height=92 scale=(crew.length <= 4 ? 1.3 : 1):
+              Polaroid(photo=m.photo, label=m.short, key=`orbit-${m.id}`)
+        for m in crew.filter(x => x.slot == 1) key=m.id:
+          view position="absolute" left=228 top=304 width=72 height=92 animation=(still ? "none" : "pinned 420ms cubic-bezier(0.2, 1.6, 0.35, 1) 970ms both"):
+            view width=72 height=92 scale=(crew.length <= 4 ? 1.3 : 1):
+              Polaroid(photo=m.photo, label=m.short, key=`orbit-${m.id}`)
+        for m in crew.filter(x => x.slot == 2) key=m.id:
+          view position="absolute" left=228 top=22 width=72 height=92 animation=(still ? "none" : "pinned 420ms cubic-bezier(0.2, 1.6, 0.35, 1) 1190ms both"):
+            view width=72 height=92 scale=(crew.length <= 4 ? 1.3 : 1):
+              Polaroid(photo=m.photo, label=m.short, key=`orbit-${m.id}`)
+        for m in crew.filter(x => x.slot == 3) key=m.id:
+          view position="absolute" left=20 top=304 width=72 height=92 animation=(still ? "none" : "pinned 420ms cubic-bezier(0.2, 1.6, 0.35, 1) 1410ms both"):
+            view width=72 height=92 scale=(crew.length <= 4 ? 1.3 : 1):
+              Polaroid(photo=m.photo, label=m.short, key=`orbit-${m.id}`)
+        for m in crew.filter(x => x.slot == 4) key=m.id:
+          view position="absolute" left=124 top=0 width=72 height=92 animation=(still ? "none" : "pinned 420ms cubic-bezier(0.2, 1.6, 0.35, 1) 1630ms both"):
+            view width=72 height=92 scale=(crew.length <= 4 ? 1.3 : 1):
+              Polaroid(photo=m.photo, label=m.short, key=`orbit-${m.id}`)
+        for m in crew.filter(x => x.slot == 5) key=m.id:
+          view position="absolute" left=124 top=336 width=72 height=92 animation=(still ? "none" : "pinned 420ms cubic-bezier(0.2, 1.6, 0.35, 1) 1850ms both"):
+            view width=72 height=92 scale=(crew.length <= 4 ? 1.3 : 1):
+              Polaroid(photo=m.photo, label=m.short, key=`orbit-${m.id}`)
+        for m in crew.filter(x => x.slot == 6) key=m.id:
+          view position="absolute" left=4 top=163 width=72 height=92 animation=(still ? "none" : "pinned 420ms cubic-bezier(0.2, 1.6, 0.35, 1) 2070ms both"):
+            view width=72 height=92 scale=(crew.length <= 4 ? 1.3 : 1):
+              Polaroid(photo=m.photo, label=m.short, key=`orbit-${m.id}`)
+        for m in crew.filter(x => x.slot == 7) key=m.id:
+          view position="absolute" left=244 top=163 width=72 height=92 animation=(still ? "none" : "pinned 420ms cubic-bezier(0.2, 1.6, 0.35, 1) 2290ms both"):
+            view width=72 height=92 scale=(crew.length <= 4 ? 1.3 : 1):
+              Polaroid(photo=m.photo, label=m.short, key=`orbit-${m.id}`)
+      if total > 8:
+        text `and ${total - 8} more` font-size=14 font-weight=700 color="scrap.soft"
+
+// A print as it leaves the camera: dark at first, the picture comes up.
+component Developing(url: string, still: bool):
+  view:
+    view width=104 height=126 padding=7 box-sizing="border-box" background-color="scrap.card" box-shadow="0 8px 18px #00000040":
+      view position="relative" width=90 height=90:
+        image url alt="" width=90 height=90 object-fit="cover"
+        if !still:
+          view position="absolute" left=0 top=0 width=90 height=90 background-color="scrap.film" animation="develop 2600ms ease-in 1700ms both"
+
+component StarCard(star: Star[1], still: bool):
+  view:
+    column testId="recap-star" width="100%" align-items="center" gap=8:
+      view animation=(still ? "none" : "slap 520ms cubic-bezier(0.2, 1.3, 0.35, 1) both"):
+        image "assets/scrap/topshot.png" alt="Top shot" width=290 height=73 object-fit="contain"
+      for s in star key=s.headline:
+        column width="100%" align-items="center" gap=8:
+          view position="relative" width=340 height=340 flex-shrink=0:
+            view position="absolute" left=60 top=0 width=220 height=213 animation=(still ? "none" : "dropIn 560ms cubic-bezier(0.2, 1.1, 0.35, 1) 100ms both"):
+              view width=220 height=213 animation=(still ? "none" : "click 280ms ease-out 750ms both"):
+                image "assets/scrap/camera-big.png" alt="" testId="star-camera" width=220 height=213 object-fit="contain"
+            // The window starts at the camera's slot, so each print comes out of it.
+            view position="absolute" left=0 top=190 width=340 height=150 overflow="hidden":
+              for p in s.shots.filter(x => x.slot == 0) key=p.id:
+                view position="absolute" left=118 top=8 width=104 height=126 animation=(still ? "none" : "ejectMiddle 1500ms ease-out 900ms both"):
+                  Developing(url=p.url, still=still)
+              for p in s.shots.filter(x => x.slot == 1) key=p.id:
+                view position="absolute" left=14 top=8 width=104 height=126 animation=(still ? "none" : "ejectLeft 1500ms ease-out 1200ms both"):
+                  Developing(url=p.url, still=still)
+              for p in s.shots.filter(x => x.slot == 2) key=p.id:
+                view position="absolute" left=222 top=8 width=104 height=126 animation=(still ? "none" : "ejectRight 1500ms ease-out 1500ms both"):
+                  Developing(url=p.url, still=still)
+          column align-items="center" gap=8 animation=(still ? "none" : "slap 520ms cubic-bezier(0.2, 1.3, 0.35, 1) 2900ms both"):
+            row justify-content="center" align-items="center" gap=8:
+              for f in s.faces key=f.id:
+                view position="relative" width=84 height=113:
+                  image "assets/scrap/rosette.png" alt="" position="absolute" left=0 top=0 width=84 height=113 object-fit="contain"
+                  image f.photo alt="" position="absolute" left=17 top=17 width=48 height=48 border-radius=24 object-fit="cover"
+            text s.headline testId="recap-top" max-width=320 text-align="center" font-size=26 font-weight=700 line-height=1.2 color="scrap.ink"
+            text s.line testId="recap-top-line" text-align="center" font-size=15 color="scrap.soft"
+
+// How far a number has counted: it starts at its turn and takes eight ticks.
+component Count(value: number, from: number, tally: number, key: string, size: number, ink: string):
+  view:
+    text `${floor(value * max(0, min(8, tally - from)) / 8)}` testId=key font-size=size font-weight=700 line-height=1.05 color=ink
+
+// The event as a post everyone already knows how to read: its photos turning, what was said as
+// the comments, and real counts.
+component PostCard(name: string, photo: string, range: string, days: number, messages: number, photos: number, likes: number, line: string, quip: string, crew: Person[8], prints: Snap[9], comments: Comment[3], slide: number, tally: number, still: bool):
+  derive on = prints.length > 0 ? slide % prints.length : 0
+  view:
+    column testId="recap-post" width="100%" height="100%" box-sizing="border-box" overflow="hidden":
+      row align-items="center" gap=10 padding="4px 14px 10px 14px" flex-shrink=0:
+        view position="relative" width=44 height=44 border-radius=22 background-image="linear-gradient(45deg, #feda75, #fa7e1e, #d62976, #962fbf)":
+          view position="absolute" left=2 top=2 width=40 height=40 border-radius=20 background-color="scrap.card"
+          image photo alt="" position="absolute" left=4 top=4 width=36 height=36 border-radius=18 object-fit="cover"
+        column flex=1 min-width=0:
+          text name font-size=15 font-weight=700 color="scrap.ink" white-space="nowrap" overflow="hidden" text-overflow="ellipsis"
+          text `${range} · ${days} ${days == 1 ? "day" : "days"}` font-size=12 color="scrap.soft"
+        text "•••" font-size=14 color="scrap.ink"
+      view position="relative" width="100%" flex=1 min-height=200 max-height=360 overflow="hidden" background-color="scrap.rule":
+        if prints.length == 0:
+          image photo alt="" position="absolute" left=0 top=0 width="100%" height="100%" object-fit="cover"
+        else:
+          for s in prints key=s.id:
+            image s.url alt="" position="absolute" left=0 top=0 width="100%" height="100%" object-fit="cover" opacity=(s.slot == on ? 1 : 0) transition="opacity 450ms ease-in-out"
+          view position="absolute" right=12 top=12 padding="4px 10px" border-radius=12 background-color="#000000a6":
+            text `${on + 1}/${prints.length}` font-size=12 font-weight=700 color="#ffffff"
+        if !still:
+          row position="absolute" left=0 top=0 width="100%" height="100%" align-items="center" justify-content="center" pointer-events="none":
+            view width=110 height=110 opacity=0 animation="hearted 1300ms ease-out 600ms both":
+              svg viewBox="0 0 24 24" width=110 height=110 aria-hidden="true":
+                path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z" fill="#ffffff"
+      row justify-content="center" gap=5 padding="8px 0 2px 0" height=16 flex-shrink=0:
+        for s in prints key=s.id:
+          view width=6 height=6 border-radius=3 background-color=(s.slot == on ? "#0095f6" : "scrap.rule")
+      row align-items="center" gap=16 padding="4px 14px" flex-shrink=0:
+        row align-items="center" gap=6:
+          svg viewBox="0 0 24 24" width=26 height=26 aria-label="Reactions":
+            path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z" fill="#ff3040"
+          Count(value=likes, from=0, tally=tally, key="count-likes", size=15, ink="scrap.ink")
+        row align-items="center" gap=6:
+          Icon(d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z", ink="scrap.ink", size=25, line=1.8)
+          Count(value=messages, from=6, tally=tally, key="count-messages", size=15, ink="scrap.ink")
+        row align-items="center" gap=6:
+          Icon(d="M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM7 8.5a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0 -3 0M21 15l-5-5L5 21", ink="scrap.ink", size=25, line=1.8)
+          Count(value=photos, from=12, tally=tally, key="count-photos", size=15, ink="scrap.ink")
+        view flex=1
+        Icon(d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z", ink="scrap.ink", size=24, line=1.8)
+      row align-items="center" gap=8 padding="4px 14px" flex-shrink=0:
+        row padding-left=8:
+          for p in crew.slice(0, 3) key=p.id:
+            image p.photo alt="" width=24 height=24 margin-left=-8 border-radius=12 box-sizing="border-box" border-width=2 border-style="solid" border-color="scrap.card" object-fit="cover"
+        text line testId="recap-line" flex=1 min-width=0 font-size=13 font-weight=700 color="scrap.ink" white-space="nowrap" overflow="hidden" text-overflow="ellipsis"
+      text `${quip} ✨` testId="recap-quip" padding="2px 14px 0 14px" font-size=14 color="scrap.ink" flex-shrink=0
+      text (messages == 0 ? "No messages. The photos did the talking." : `View all ${messages} messages`) padding="6px 14px 2px 14px" font-size=13 color="scrap.soft" flex-shrink=0
+      column width="100%" gap=8 padding="4px 14px 0 14px" box-sizing="border-box" flex-shrink=0:
+        for c in comments key=c.id:
+          row testId=`comment-${c.id}` align-items="center" gap=8 animation=(still ? "none" : c.slot == 0 ? "rise 420ms ease-out 1100ms both" : c.slot == 1 ? "rise 420ms ease-out 1700ms both" : "rise 420ms ease-out 2300ms both"):
+            image c.face alt="" width=28 height=28 border-radius=14 object-fit="cover"
+            text c.name font-size=13 font-weight=700 color="scrap.ink" flex-shrink=0
+            text c.text flex=1 min-width=0 font-size=13 color="scrap.ink" white-space="nowrap" overflow="hidden" text-overflow="ellipsis"
+            if c.likes > 0:
+              text `♥ ${c.likes}` font-size=12 font-weight=700 color="#ff3040" flex-shrink=0
+
+component KeepCard(person: Person, chosen: bool, ink: string, still: bool):
+  view:
+    column position="relative" width=96 height=126 padding=6 box-sizing="border-box" align-items="center" gap=4 background-color=(chosen ? ink : "scrap.card") box-shadow="0 6px 16px #00000033" scale=(chosen ? 1.07 : 1) transition="scale 180ms cubic-bezier(0.2, 1.8, 0.35, 1), background-color 180ms ease":
+      image person.photo alt="" width=84 height=84 object-fit="cover"
+      text person.short font-size=12 font-weight=700 color=(chosen ? "#ffffff" : "scrap.ink") white-space="nowrap" overflow="hidden" text-overflow="ellipsis" max-width=84
       if person.saved:
-        text "In contacts" margin-top=-4 font-size=11 color="home.time"
+        text "Saved" margin-top=-4 font-size=10 color="scrap.soft"
+      if chosen:
+        view position="absolute" left=34 top=-16 width=28 height=28 animation=(still ? "none" : "pinned 300ms cubic-bezier(0.2, 1.8, 0.35, 1) both"):
+          image "assets/scrap/pin.png" alt="" width=28 height=28 object-fit="contain"
+
+component Keepsake(person: Person, chosen: bool, ink: string, still: bool, toggle: action(string)):
+  view:
+    button press=toggle(person.id) testId=`keep-${person.id}` aria-label=person.name aria-pressed=(chosen || person.saved) appearance="none" width="33.3%" padding="12px 0 4px 0" border="none" background-color="transparent" display="flex" justify-content="center":
+      if person.slot % 2 == 0:
+        view rotate=-3:
+          KeepCard(person=person, chosen=chosen, ink=ink, still=still)
+      else:
+        view rotate=2:
+          KeepCard(person=person, chosen=chosen, ink=ink, still=still)
 
 component RecapScreen(
   name: string,
   photo: string,
-  members: Contact[128],
   // Empty until the server has answered.
   recap: Recap[1],
-  // The newest pictures, for the collage.
+  // Every picture, for saving.
   shots: Shot[500],
   // The day it is deleted.
   deletes: string,
@@ -111,6 +543,16 @@ component RecapScreen(
   still: bool,
   // Which card is up, and the way to the next and the one before.
   card: number,
+  // How far the numbers have counted.
+  tally: number,
+  // Which photo of the post is up.
+  slide: number,
+  // A finger is down, so the story waits; held long enough, the bars and title leave the picture.
+  paused: bool,
+  bare: bool,
+  down: action(),
+  up: action(),
+  cancel: action(),
   next: action(),
   previous: action(),
   again: action(),
@@ -120,108 +562,134 @@ component RecapScreen(
   finish: action()
 ):
   state chosen: string[128] = []
+  // How far the colours have been turned from the community's own.
+  state remixed = 0
   derive loaded = recap.filter(r => r.ok).length > 0
   derive failed = recap.filter(r => !r.ok).length > 0
   derive people = match recap.at(0) { case some(r) => r.people, case none => [] }
+  derive cards = match recap.at(0) { case some(r) => r.cards, case none => [] }
+  derive kind = cards.filter((k, i) => i == card).join(",")
+  derive look = (match recap.at(0) { case some(r) => r.look + remixed, case none => 0 }) % 4
+  derive ink = look == 0 ? "scrap.tomato" : look == 1 ? "scrap.cobalt" : look == 2 ? "scrap.leaf" : "scrap.grape"
   derive fresh = people.filter(p => !p.saved)
   derive faces = people.filter(p => chosen.includes(p.id))
 
   action toggle(id: string):
-    chosen = chosen.includes(id) ? chosen.filter(x => x != id) : chosen.concat([id]).slice(0, 128)
+    if fresh.filter(p => p.id == id).length > 0:
+      chosen = chosen.includes(id) ? chosen.filter(x => x != id) : chosen.concat([id]).slice(0, 128)
+      haptic("selection")
   action everyone:
     chosen = fresh.map(p => p.id)
+    haptic("success")
   action settle:
     if chosen.length > 0:
       keep(chosen.join(","))
     next()
   action saveEvery:
     saveAll(shots.map(s => s.url).join("\n"))
+  action remix:
+    remixed = remixed + 1
+    haptic("selection")
+  action sharePoster:
+    share(title=name, files=["#poster"])
 
   view:
-    column width="100%" height="100%" box-sizing="border-box" position="relative":
-      row gap=5 padding="10px 14px 0 14px" flex-shrink=0:
-        for i in range(4) key=i:
-          for now in [card > i ? 2 : card == i ? 1 : 0] key=now:
-            Bar(state=now, still=still)
-      row align-items="center" padding="6px 10px 0 6px" flex-shrink=0:
+    column width="100%" height="100%" box-sizing="border-box" position="relative" color-scheme="light" background-color="scrap.paper":
+      if kind == "post":
+        view position="absolute" left=0 top=0 width="100%" height="100%" background-color="scrap.card"
+      else:
+        image "assets/scrap/paper.jpg" alt="" position="absolute" left=0 top=0 width="100%" height="100%" object-fit="cover"
+      row position="relative" gap=5 padding="10px 16px 0 16px" flex-shrink=0 opacity=(bare ? 0 : 1) transition="opacity 200ms ease-out":
+        for c in cards key=c:
+          for now in [cards.filter((x, i) => i < card && x == c).length > 0 ? 2 : c == kind ? (c == "keep" || c == "poster" ? 2 : 1) : 0] key=now:
+            Bar(state=now, ink=ink, still=still, paused=paused)
+      row position="relative" align-items="center" padding="4px 10px 0 6px" flex-shrink=0 opacity=(bare ? 0 : 1) transition="opacity 200ms ease-out":
         button id="back" class=Press press=previous testId="back" aria-label="Back" appearance="none" width=48 height=48 padding=0 border="none" background-color="transparent" display="flex" align-items="center" justify-content="center":
-          image "symbol:back" aria-hidden="true" font-size=24 color="home.icon"
-        text name flex=1 min-width=0 font-size=15 font-weight=700 color="home.ink" white-space="nowrap" overflow="hidden" text-overflow="ellipsis"
+          image "symbol:back" aria-hidden="true" font-size=24 color="scrap.ink"
+        text name flex=1 min-width=0 font-size=15 font-weight=700 color="scrap.ink" white-space="nowrap" overflow="hidden" text-overflow="ellipsis"
         button class=Press press=leave testId="recap-close" aria-label="Close recap" appearance="none" width=44 height=44 padding=0 border="none" background-color="transparent" display="flex" align-items="center" justify-content="center":
-          Icon(d="M18 6L6 18M6 6l12 12", size=20, line=2)
+          Icon(d="M18 6L6 18M6 6l12 12", ink="scrap.ink", size=20, line=2.2)
       if !loaded:
-        column flex=1 min-height=0 align-items="center" justify-content="center" gap=12 padding="0 24px":
+        column position="relative" flex=1 min-height=0 align-items="center" justify-content="center" gap=12 padding="0 24px":
           if failed:
-            text "Couldn't load the recap." testId="recap-failed" font-size=15 color="home.note"
+            text "Couldn't load the recap." testId="recap-failed" font-size=15 color="scrap.soft"
             Pill(label="Try again", key="recap-again", choose=again)
           else:
-            text "Gathering it up…" testId="recap-busy" role="status" font-size=13 color="home.note"
-      elif card == 0:
-        button press=next testId="recap-next" aria-label="Next" appearance="none" flex=1 min-height=0 width="100%" box-sizing="border-box" padding="0 24px 40px 24px" border="none" background-color="transparent" display="flex" flex-direction="column" align-items="center" justify-content="center" gap=10:
-          Gathering(photo=photo, members=members)
-          text "That was a good one" testId="recap-title" margin-top=12 text-align="center" font-size=28 font-weight=700 line-height=1.2 color="home.ink" animation=(still ? "none" : "cardIn 500ms ease-out 500ms both")
-          text name text-align="center" font-size=17 color="home.note" animation=(still ? "none" : "cardIn 500ms ease-out 700ms both")
-      elif card == 1:
-        button press=next testId="recap-next" aria-label="Next" appearance="none" flex=1 min-height=0 width="100%" box-sizing="border-box" padding="0 24px 40px 24px" border="none" background-color="transparent" display="flex" flex-direction="column" align-items="center" justify-content="center" gap=18:
-          for r in recap key=r.chat:
-            column testId="recap-numbers" align-items="center" gap=18:
-              Stat(value=r.days, label=(r.days == 1 ? "day together" : "days together"), delay="cardIn 420ms ease-out both", still=still)
-              Stat(value=r.members, label=(r.members == 1 ? "person" : "people"), delay="cardIn 420ms ease-out 200ms both", still=still)
-              Stat(value=r.messages, label=(r.messages == 1 ? "message" : "messages"), delay="cardIn 420ms ease-out 400ms both", still=still)
-              Stat(value=r.photos, label=(r.photos == 1 ? "photo" : "photos"), delay="cardIn 420ms ease-out 600ms both", still=still)
-      elif card == 2:
-        column flex=1 min-height=0 align-items="center" justify-content="center" gap=16 padding="0 18px calc(18px + env(safe-area-inset-bottom)) 18px":
-          button press=next testId="recap-next" aria-label="Next" appearance="none" flex=1 min-height=0 width="100%" padding=0 border="none" background-color="transparent" display="flex" flex-direction="column" align-items="center" justify-content="center" gap=12:
-            if shots.length == 0:
-              text "No photos this time" testId="recap-no-photos" font-size=19 font-weight=700 color="home.ink"
-            else:
-              row gap=8 justify-content="center":
-                for s in shots.slice(0, 3) key=s.id:
-                  Print(url=s.url, move="fromLeft 700ms cubic-bezier(0.2, 1.15, 0.35, 1) both", still=still)
-              row gap=8 justify-content="center":
-                for s in shots.slice(3, 6) key=s.id:
-                  Print(url=s.url, move="fromRight 700ms cubic-bezier(0.2, 1.15, 0.35, 1) 250ms both", still=still)
-              row gap=8 justify-content="center":
-                for s in shots.slice(6, 9) key=s.id:
-                  Print(url=s.url, move="fromBelow 700ms cubic-bezier(0.2, 1.15, 0.35, 1) 500ms both", still=still)
-              text "Take them home" margin-top=10 font-size=22 font-weight=700 color="home.ink"
-          column width="100%" gap=8 flex-shrink=0:
-            if shots.length > 0:
-              Pill(label=`Save all ${shots.length} photos`, key="recap-save", choose=saveEvery)
-            button class=Press press=next testId="recap-continue" appearance="none" width="100%" height=44 padding=0 border="none" background-color="transparent":
-              text "Continue" font-size=15 font-weight=700 color="home.ink"
-      elif card == 3:
-        column flex=1 min-height=0 width="100%":
-          text "Who do you want to keep?" role="heading" aria-level=2 padding="10px 24px 2px 24px" text-align="center" font-size=24 font-weight=700 line-height=1.25 color="home.ink"
-          text "Kept people go to your contacts. They aren't told who you skip." padding="0 32px 10px 32px" text-align="center" font-size=13 line-height=1.4 color="home.note"
-          if people.length == 0:
-            column flex=1 min-height=0 align-items="center" justify-content="center":
-              text "Nobody else to keep." testId="keep-nobody" font-size=15 color="home.note"
+            text "Sticking it all together…" testId="recap-busy" role="status" font-size=14 color="scrap.soft"
+      elif kind == "cover" || kind == "days" || kind == "crew" || kind == "star" || kind == "post":
+        // A tap anywhere moves on, and a hold stops the story to look.
+        button press=next pointerdown=down pointerup=up pointercancel=cancel testId="recap-next" aria-label="Next" appearance="none" position="relative" flex=1 min-height=0 width="100%" box-sizing="border-box" padding="0 0 calc(14px + env(safe-area-inset-bottom)) 0" border="none" background-color="transparent" display="flex" flex-direction="column" align-items="center" justify-content="center" overflow="hidden":
+          if kind == "cover":
+            for r in recap key=r.chat:
+              CoverCard(name=name, photo=photo, range=r.range, prints=r.prints, people=r.people, ink=ink, still=still)
+          elif kind == "days":
+            for r in recap key=r.chat:
+              DaysCard(mode=r.mode, range=r.range, tickets=r.tickets, cells=r.cells, ink=ink, still=still)
+          elif kind == "star":
+            for r in recap key=r.chat:
+              StarCard(star=r.star, still=still)
+          elif kind == "crew":
+            for r in recap key=r.chat:
+              CrewCard(name=name, photo=photo, crew=r.crew, total=r.members, ink=ink, still=still)
           else:
-            scroll flex=1 min-height=0 width="100%":
-              row flex-wrap="wrap" width="100%" padding="0 8px" box-sizing="border-box":
-                for p in people key=p.id:
-                  Face(person=p, chosen=chosen.includes(p.id), still=still, toggle=toggle)
+            for r in recap key=r.chat:
+              PostCard(name=name, photo=photo, range=r.range, days=r.days, messages=r.messages, photos=r.photos, likes=r.likes, line=r.line, quip=r.quip, crew=r.crew, prints=r.prints, comments=r.comments, slide=slide, tally=(still ? 99 : tally), still=still)
+      elif kind == "keep":
+        column position="relative" flex=1 min-height=0 width="100%":
+          text "Who do you want to keep?" role="heading" aria-level=2 padding="10px 24px 4px 24px" text-align="center" font-size=26 font-weight=700 line-height=1.2 color="scrap.ink"
+          text "Pinned people go to your contacts. They aren't told who you skip." padding="0 32px 4px 32px" text-align="center" font-size=13 line-height=1.4 color="scrap.soft"
+          scroll flex=1 min-height=0 width="100%":
+            row flex-wrap="wrap" width="100%" padding="6px 8px" box-sizing="border-box":
+              for p in people key=p.id:
+                Keepsake(person=p, chosen=chosen.includes(p.id), ink=ink, still=still, toggle=toggle)
           column gap=6 padding="8px 18px calc(14px + env(safe-area-inset-bottom)) 18px" flex-shrink=0:
-            Pill(label=(chosen.length == 0 ? "Done" : `Keep ${chosen.length}`), key="recap-keep", choose=settle)
+            Pill(label=(chosen.length == 0 ? "Skip" : `Keep ${chosen.length}`), key="recap-keep", choose=settle)
             if chosen.length < fresh.length:
               button class=Press press=everyone testId="keep-all" appearance="none" width="100%" height=44 padding=0 border="none" background-color="transparent":
-                text "Keep everyone" font-size=15 font-weight=700 color="home.ink"
+                text "Keep everyone" font-size=15 font-weight=700 color="scrap.ink"
       else:
-        column flex=1 min-height=0 align-items="center" justify-content="center" gap=14 padding="0 24px calc(18px + env(safe-area-inset-bottom)) 24px":
-          view width=132 height=132 animation=(still ? "none" : "foldAway 1600ms ease-in-out 900ms both"):
-            image photo alt="" width=132 height=132 border-radius=66 object-fit="cover"
-          if faces.length > 0:
-            row justify-content="center" flex-wrap="wrap" gap=6:
-              for p in faces.slice(0, 8) key=p.id:
-                view animation=(still ? "none" : "dropIn 700ms cubic-bezier(0.2, 1.35, 0.35, 1) both"):
-                  image p.photo alt=p.name testId=`kept-${p.id}` width=48 height=48 border-radius=24 object-fit="cover"
-          text "Until next time" testId="recap-bye" text-align="center" font-size=28 font-weight=700 color="home.ink"
-          if keeping:
-            text "Saving your contacts…" testId="recap-keeping" role="status" font-size=15 color="home.note"
-          for k in kept key=k.count:
-            text (k.ok ? (k.count == 1 ? "1 new contact" : `${k.count} new contacts`) : k.error) testId="recap-kept" font-size=15 color=(k.ok ? "home.note" : "text.danger")
-          if deletes != "":
-            text `Everything here is deleted on ${deletes}. Save what you want before then.` testId="recap-deletes" text-align="center" font-size=13 line-height=1.45 color="home.time"
-          view width="100%" margin-top=10:
-            Pill(label="Done", key="recap-done", choose=finish)
+        column position="relative" flex=1 min-height=0 width="100%":
+          scroll flex=1 min-height=0 width="100%":
+            column width="100%" align-items="center" gap=10 padding="10px 0 6px 0":
+              // The picture that is shared: everything inside this card.
+              for r in recap key=r.chat:
+                column id="poster" testId="poster" width=312 box-sizing="border-box" padding="14px 14px" gap=7 align-items="center" background-color="scrap.card" box-shadow="0 12px 30px #00000033" animation=(still ? "none" : "rise 600ms ease-out both"):
+                  row align-items="center" gap=8:
+                    image "assets/scrap/title.png" alt="Recap" width=170 height=52 object-fit="contain"
+                    image "assets/scrap/burst.png" alt="" width=40 height=40 object-fit="contain"
+                  text name max-width=280 font-size=21 font-weight=700 text-align="center" color="scrap.ink"
+                  text r.range font-size=13 font-weight=700 color=ink
+                  if r.prints.length > 0:
+                    row width=248 flex-wrap="wrap" gap=4 justify-content="center":
+                      for s in r.prints key=s.id:
+                        image s.url alt="" width=80 height=80 object-fit="cover"
+                  else:
+                    image photo alt="" width=160 height=160 object-fit="cover"
+                  row width="100%" justify-content="center" flex-wrap="wrap" gap=4:
+                    for p in r.crew key=p.id:
+                      image p.photo alt=p.name width=30 height=30 border-radius=15 box-sizing="border-box" border-width=2 border-style="solid" border-color=ink object-fit="cover"
+                  view width="100%" height=4 background-color=ink
+                  text `${r.days} ${r.days == 1 ? "day" : "days"} · ${r.members} ${r.members == 1 ? "person" : "people"} · ${r.photos} ${r.photos == 1 ? "photo" : "photos"}` font-size=13 font-weight=700 color="scrap.ink"
+              if faces.length > 0:
+                row justify-content="center" flex-wrap="wrap" gap=6:
+                  for p in faces.slice(0, 8) key=p.id:
+                    view animation=(still ? "none" : "pinned 500ms cubic-bezier(0.2, 1.35, 0.35, 1) both"):
+                      image p.photo alt=p.name testId=`kept-${p.id}` width=40 height=40 border-radius=20 object-fit="cover"
+              if keeping:
+                text "Saving your contacts…" testId="recap-keeping" role="status" font-size=14 color="scrap.soft"
+              for k in kept key=k.count:
+                text (k.ok ? (k.count == 1 ? "1 new contact" : `${k.count} new contacts`) : k.error) testId="recap-kept" font-size=14 font-weight=700 color=(k.ok ? "scrap.ink" : "text.danger")
+              if deletes != "":
+                text `Everything here is deleted on ${deletes}. Save what you want before then.` testId="recap-deletes" padding="0 28px" text-align="center" font-size=12 line-height=1.45 color="scrap.soft"
+          column gap=8 padding="8px 18px calc(10px + env(safe-area-inset-bottom)) 18px" flex-shrink=0:
+            Pill(label="Share the poster", key="recap-share", choose=sharePoster)
+            row gap=8:
+              if shots.length > 0:
+                button class=Press press=saveEvery testId="recap-save" appearance="none" flex=1 height=44 padding=0 border="none" border-radius=22 background-color="scrap.card":
+                  text `Save all ${shots.length}` font-size=14 font-weight=700 color="scrap.ink"
+              button class=Press press=remix testId="recap-remix" appearance="none" flex=1 height=44 padding=0 border="none" border-radius=22 background-color="scrap.card":
+                text "Remix" font-size=14 font-weight=700 color=ink
+              button class=Press press=finish testId="recap-done" appearance="none" flex=1 height=44 padding=0 border="none" border-radius=22 background-color="scrap.card":
+                text "Done" font-size=14 font-weight=700 color="scrap.ink"
+      if kind == "star" && !still:
+        view position="absolute" left=0 top=0 width="100%" height="100%" background-color="scrap.card" pointer-events="none" animation="flash 700ms ease-out 750ms both"

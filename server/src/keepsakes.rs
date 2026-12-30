@@ -93,12 +93,14 @@ async fn recap(
 ) -> Result<Json<Value>, Error> {
     let id = Uuid::parse_str(&id).map_err(|_| MISSING)?;
     cleared(&state.database, id, user).await?;
-    let (messages, photos, count, days): (i64, i64, i64, i64) = sqlx::query_as(
+    let (messages, photos, count, days, from, to): (i64, i64, i64, i64, i64, i64) = sqlx::query_as(
         "SELECT
            (SELECT count(*) FROM messages WHERE conversation_id=c.id AND notice IS NULL AND deleted_at IS NULL),
            (SELECT count(*) FROM messages WHERE conversation_id=c.id AND media_id IS NOT NULL AND deleted_at IS NULL),
            (SELECT count(*) FROM conversation_members WHERE conversation_id=c.id AND left_at IS NULL),
-           greatest(1, ceil(extract(epoch FROM least(coalesce(c.ends_at, now()), now()) - c.created_at)/86400))::bigint
+           greatest(1, ceil(extract(epoch FROM least(coalesce(c.ends_at, now()), now()) - c.created_at)/86400))::bigint,
+           (extract(epoch FROM c.created_at)*1000)::bigint,
+           (extract(epoch FROM least(coalesce(c.ends_at, now()), now()))*1000)::bigint
          FROM conversations c WHERE c.id=$1",
     )
     .bind(id)
@@ -119,7 +121,8 @@ async fn recap(
     .fetch_all(&state.database)
     .await?;
     Ok(Json(json!({
-        "messages": messages, "photos": photos, "members": count, "days": days, "people": people
+        "messages": messages, "photos": photos, "members": count, "days": days,
+        "from": from, "to": to, "people": people
     })))
 }
 
